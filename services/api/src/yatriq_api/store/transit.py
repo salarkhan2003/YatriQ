@@ -1,0 +1,553 @@
+"""Transit repository — one code path over SQLite (dev) and PostgreSQL (prod).
+
+Loads a parsed GTFS feed, exposes route/stop/trip queries used by the API, and
+performs the vehicle↔trip matching, ETA and route-progress calculations that the
+mobile client consumes. All results mirror source data; estimates are labelled
+by the API layer, never here.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import MetaData, delete, func, insert, select, text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from yatriq_api.feeds.gtfs import GtfsFeed
+from yatriq_api.store.schema import feed_meta, routes, shapes, stop_times, stops, trips
+
+logger = logging.getLogger(__name__)
+
+EARTH_RADIUS_M = 6_371_000.0
+TZ_IDENTIFIER = "Asia/Kolkata"
+
+
+async def try_connect(database_url: str, label: str) -> tuple[Any, str] | None:
+    """Create an engine only if the database answers a trivial query."""
+    engine = None
+    try:
+        engine = create_async_engine(database_url, pool_pre_ping=True)
+        async with engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+        logger.info("Transit store connected via %s", label)
+        return engine, label
+    except Exception as exc:  # noqa: BLE001 - fallback is the intended path
+        logger.warning("%s unavailable (%s)", label, exc.__class__.__name__)
+        if engine is not None:
+            await engine.dispose()
+        return None
+
+
+@dataclass(slots=True)
+class ArrivalRow:
+    trip_id: str
+    route_id: str
+    headsign: str | None
+    service_number: str | None
+    stop_sequence: int
+    scheduled: float  # epoch seconds (Asia/Kolkata anchoring)
+    predicted: float | None  # epoch seconds from GTFS-RT trip update
+    delay_seconds: int | None
+    vehicle_id: str | None
+    estimate: float | None  # epoch seconds, position-based estimate (labelled)
+
+
+@dataclass(slots=True)
+class VehicleDetail:
+    vehicle: dict[str, Any]
+    trip: dict[str, Any] | None
+    route: dict[str, Any] | None
+    next_stops: list[dict[str, Any]]
+    progress: float | None
+    shape: list[list[float]] | None
+
+
+class TransitRepository:
+    """Reads/writes transit data on whichever engine was negotiated."""
+
+    def __init__(self, engine: Any, dialect: str) -> None:
+        self.engine = engine
+        self.dialect = dialect
+        self.metadata = MetaData()
+        self._trip_route: dict[str, str] | None = None
+        self._trip_service: dict[str, str] | None = None
+        self._trip_shape: dict[str, str | None] | None = None
+        self._shape_cache: dict[str, list[list[float]]] = {}
+        self._stops_cache: list[dict[str, Any]] | None = None
+        self._services: list[dict[str, Any]] = []
+        self._service_dates: list[dict[str, Any]] = []
+
+    # ------------------------------------------------------------------ #
+    # Loading
+    # ------------------------------------------------------------------ #
+
+    async def create_tables(self) -> None:
+        from yatriq_api.store.schema import metadata as schema
+
+        async with self.engine.begin() as connection:
+            await connection.run_sync(schema.create_all)
+
+    async def load_feed(
+        self,
+        feed: GtfsFeed,
+        source: str,
+        licence: str,
+        services_payload: dict[str, Any] | None = None,
+    ) -> dict[str, int]:
+        """Replace all transit tables with the parsed feed. Returns counts."""
+        async with self.engine.begin() as connection:
+            for table in (stop_times, shapes, trips, stops, routes, feed_meta):
+                await connection.execute(delete(table))
+
+            await connection.execute(
+                insert(routes),
+                [
+                    {
+                        "route_id": r.route_id,
+                        "short_name": r.short_name,
+                        "long_name": r.long_name,
+                        "route_desc": r.desc,
+                        "route_type": r.route_type,
+                    }
+                    for r in feed.routes
+                ],
+            )
+            await connection.execute(
+                insert(stops),
+                [
+                    {
+                        "stop_id": s.stop_id,
+                        "name": s.name,
+                        "code": s.code,
+                        "lat": s.lat,
+                        "lon": s.lon,
+                    }
+                    for s in feed.stops
+                ],
+            )
+            await connection.execute(
+                insert(trips),
+                [
+                    {
+                        "trip_id": t.trip_id,
+                        "route_id": t.route_id,
+                        "service_id": t.service_id,
+                        "headsign": t.headsign,
+                        "short_name": t.short_name,
+                        "shape_id": t.shape_id,
+                    }
+                    for t in feed.trips
+                ],
+            )
+            await connection.execute(
+                insert(stop_times),
+                [
+                    {
+                        "trip_id": st.trip_id,
+                        "stop_sequence": st.stop_sequence,
+                        "stop_id": st.stop_id,
+                        "arrival_raw": st.arrival_time,
+                        "arrival_seconds": st.arrival_seconds,
+                        "departure_seconds": st.departure_seconds,
+                    }
+                    for st in feed.stop_times
+                ],
+            )
+
+            # shapes: aggregate parsed points back per shape_id
+            points_by_shape: dict[str, list[list[float]]] = defaultdict(list)
+            route_of_shape: dict[str, str] = {}
+            trip_shape_route = {t.shape_id: t.route_id for t in feed.trips if t.shape_id}
+            for point in feed.shapes:
+                points_by_shape[point.shape_id].append([point.lat, point.lon])
+                route_of_shape.setdefault(point.shape_id, trip_shape_route.get(point.shape_id, ""))
+            shape_rows = []
+            for shape_id, points in points_by_shape.items():
+                shape_rows.append(
+                    {
+                        "shape_id": shape_id,
+                        "route_id": route_of_shape.get(shape_id, ""),
+                        "points": json.dumps(points, separators=(",", ":")),
+                        "point_count": len(points),
+                        "length_m": _polyline_length(points),
+                    }
+                )
+            await connection.execute(insert(shapes), shape_rows)
+
+            meta_values = {
+                "feed_version": feed.info.version or "",
+                "feed_publisher": feed.info.publisher_name or "",
+                "source": source,
+                "licence": licence,
+                "loaded_at": datetime.now(UTC).isoformat(),
+                "routes_count": str(len(feed.routes)),
+                "trips_count": str(len(feed.trips)),
+                "stops_count": str(len(feed.stops)),
+                "stop_times_count": str(len(feed.stop_times)),
+                "shapes_count": str(len(points_by_shape)),
+                "skipped_rows": json.dumps(feed.skipped_rows or {}),
+                "services_json": json.dumps(services_payload or {}),
+            }
+            await connection.execute(
+                insert(feed_meta), [{"key": k, "value": v} for k, v in meta_values.items()]
+            )
+
+        self._trip_route = None
+        self._shape_cache.clear()
+        self._stops_cache = None
+        return {
+            "routes": len(feed.routes),
+            "stops": len(feed.stops),
+            "trips": len(feed.trips),
+            "stop_times": len(feed.stop_times),
+            "shapes": len(points_by_shape),
+        }
+
+    async def get_meta(self) -> dict[str, str]:
+        async with self.engine.connect() as connection:
+            rows = await connection.execute(select(feed_meta.c.key, feed_meta.c.value))
+            return dict(rows.all())
+
+    async def set_meta(self, key: str, value: str) -> None:
+        # Upsert via delete+insert for cross-dialect compatibility.
+        async with self.engine.begin() as connection:
+            await connection.execute(delete(feed_meta).where(feed_meta.c.key == key))
+            await connection.execute(insert(feed_meta).values(key=key, value=value))
+
+    async def warm_caches(self) -> None:
+        """Load small in-memory indexes used by hot request paths."""
+        async with self.engine.connect() as connection:
+            trip_rows = await connection.execute(
+                select(trips.c.trip_id, trips.c.route_id, trips.c.service_id, trips.c.shape_id)
+            )
+            self._trip_route = {}
+            self._trip_service = {}
+            self._trip_shape = {}
+            for trip_id, route_id, service_id, shape_id in trip_rows:
+                self._trip_route[trip_id] = route_id
+                self._trip_service[trip_id] = service_id
+                self._trip_shape[trip_id] = shape_id
+        self._stops_cache = None
+
+    def set_services(
+        self, services: list[dict[str, Any]], service_dates: list[dict[str, Any]]
+    ) -> None:
+        self._services = services
+        self._service_dates = service_dates
+
+    async def trip_ids(self) -> set[str]:
+        if self._trip_route is None:
+            await self.warm_caches()
+        assert self._trip_route is not None
+        return set(self._trip_route.keys())
+
+    # ------------------------------------------------------------------ #
+    # Queries
+    # ------------------------------------------------------------------ #
+
+    async def list_routes(
+        self, search: str | None = None, limit: int = 50, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        query = select(routes)
+        if search:
+            pattern = f"%{search.lower()}%"
+            query = query.where(
+                (func.lower(routes.c.short_name).like(pattern))
+                | (func.lower(routes.c.long_name).like(pattern))
+            )
+        query = query.order_by(routes.c.short_name).limit(limit).offset(offset)
+        async with self.engine.connect() as connection:
+            rows = await connection.execute(query)
+            return [dict(r._mapping) for r in rows]
+
+    async def get_route(self, route_id: str) -> dict[str, Any] | None:
+        async with self.engine.connect() as connection:
+            row = await connection.execute(select(routes).where(routes.c.route_id == route_id))
+            mapping = row.first()
+            return dict(mapping._mapping) if mapping else None
+
+    async def route_stops(self, route_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        """Ordered stops of the route's most complete trip (its longest run)."""
+        async with self.engine.connect() as connection:
+            trip_row = await connection.execute(
+                text(
+                    """
+                    SELECT t.trip_id, COUNT(*) AS n
+                    FROM trips t JOIN stop_times s ON s.trip_id = t.trip_id
+                    WHERE t.route_id = :route_id
+                    GROUP BY t.trip_id ORDER BY n DESC LIMIT 1
+                    """
+                ),
+                {"route_id": route_id},
+            )
+            trip = trip_row.first()
+            if trip is None:
+                return []
+            stops_rows = await connection.execute(
+                text(
+                    """
+                    SELECT s.stop_sequence, st.stop_id, st.name, st.lat, st.lon, s.arrival_raw
+                    FROM stop_times s JOIN stops st ON st.stop_id = s.stop_id
+                    WHERE s.trip_id = :trip_id
+                    ORDER BY s.stop_sequence
+                    LIMIT :limit
+                    """
+                ),
+                {"trip_id": trip[0], "limit": limit},
+            )
+            return [dict(r._mapping) for r in stops_rows]
+
+    async def route_shape(self, route_id: str) -> list[list[float]] | None:
+        async with self.engine.connect() as connection:
+            row = await connection.execute(
+                select(shapes.c.points)
+                .where(shapes.c.route_id == route_id)
+                .order_by(shapes.c.point_count.desc())
+                .limit(1)
+            )
+            value = row.scalar()
+            return json.loads(value) if value else None
+
+    async def trip_info(self, trip_id: str) -> dict[str, Any] | None:
+        if self._trip_route is None:
+            await self.warm_caches()
+        assert self._trip_route is not None
+        route_id = self._trip_route.get(trip_id)
+        if route_id is None:
+            return None
+        async with self.engine.connect() as connection:
+            row = await connection.execute(select(trips).where(trips.c.trip_id == trip_id))
+            mapping = row.first()
+            if mapping is None:
+                return None
+            return dict(mapping._mapping)
+
+    async def trip_shape(self, shape_id: str | None) -> list[list[float]] | None:
+        if not shape_id:
+            return None
+        if shape_id in self._shape_cache:
+            return self._shape_cache[shape_id]
+        async with self.engine.connect() as connection:
+            row = await connection.execute(
+                select(shapes.c.points).where(shapes.c.shape_id == shape_id)
+            )
+            value = row.scalar()
+            if not value:
+                return None
+            points = json.loads(value)
+            if len(self._shape_cache) < 500:
+                self._shape_cache[shape_id] = points
+            return points
+
+    async def stops_list(self) -> list[dict[str, Any]]:
+        if self._stops_cache is None:
+            async with self.engine.connect() as connection:
+                rows = await connection.execute(select(stops))
+                self._stops_cache = [dict(r._mapping) for r in rows]
+        return self._stops_cache
+
+    async def get_stop(self, stop_id: str) -> dict[str, Any] | None:
+        stops_list = await self.stops_list()
+        for stop in stops_list:
+            if stop["stop_id"] == stop_id:
+                return stop
+        return None
+
+    async def nearby_stops(self, lat: float, lon: float, limit: int = 6) -> list[dict[str, Any]]:
+        stops_list = await self.stops_list()
+        ranked = sorted(
+            stops_list,
+            key=lambda s: haversine_m(lat, lon, s["lat"], s["lon"]),
+        )[:limit]
+        return [
+            {**stop, "distance_m": round(haversine_m(lat, lon, stop["lat"], stop["lon"]))}
+            for stop in ranked
+        ]
+
+    async def search(self, term: str, limit: int = 8) -> dict[str, list[dict[str, Any]]]:
+        pattern = f"%{term.lower()}%"
+        async with self.engine.connect() as connection:
+            route_rows = await connection.execute(
+                select(routes)
+                .where(
+                    (func.lower(routes.c.short_name).like(pattern))
+                    | (func.lower(routes.c.long_name).like(pattern))
+                )
+                .order_by(routes.c.short_name)
+                .limit(limit)
+            )
+            stop_rows = await connection.execute(
+                select(stops).where(func.lower(stops.c.name).like(pattern)).limit(limit)
+            )
+            return {
+                "routes": [dict(r._mapping) for r in route_rows],
+                "stops": [dict(r._mapping) for r in stop_rows],
+            }
+
+    async def stop_times_for_trip(self, trip_id: str) -> list[dict[str, Any]]:
+        """All scheduled stop times of a trip, in sequence order."""
+        async with self.engine.connect() as connection:
+            rows = await connection.execute(
+                text(
+                    """
+                    SELECT s.trip_id, s.stop_sequence, s.stop_id, s.arrival_raw,
+                           s.arrival_seconds, s.departure_seconds
+                    FROM stop_times s WHERE s.trip_id = :trip_id
+                    ORDER BY s.stop_sequence
+                    """
+                ),
+                {"trip_id": trip_id},
+            )
+            return [dict(r._mapping) for r in rows]
+
+    async def stop_times_for_stop(self, stop_id: str, day: date) -> list[dict[str, Any]]:
+        """Upcoming scheduled stop times for a stop on the given service day,
+        including trip + route identity."""
+        async with self.engine.connect() as connection:
+            rows = await connection.execute(
+                text(
+                    """
+                    SELECT s.trip_id, s.stop_sequence, s.arrival_raw, s.arrival_seconds,
+                           s.departure_seconds, t.route_id, t.headsign, t.short_name,
+                           t.service_id, t.shape_id
+                    FROM stop_times s JOIN trips t ON t.trip_id = s.trip_id
+                    WHERE s.stop_id = :stop_id
+                    ORDER BY s.arrival_seconds
+                    """
+                ),
+                {"stop_id": stop_id},
+            )
+            results = []
+            for row in rows:
+                record = dict(row._mapping)
+                service_id = record["service_id"]
+                if self._services:
+                    if not self._service_runs(service_id, day):
+                        continue
+                results.append(record)
+            return results
+
+    def _service_runs(self, service_id: str, day: date) -> bool:
+        exception = next(
+            (e for e in self._service_dates if e["service_id"] == service_id and e["date"] == day),
+            None,
+        )
+        if exception:
+            return exception["added"]
+        service = next(
+            (
+                {
+                    "start_date": datetime.strptime(s["start_date"], "%Y%m%d").date(),
+                    "end_date": datetime.strptime(s["end_date"], "%Y%m%d").date(),
+                    "days": [
+                        s[d] == 1
+                        for d in (
+                            "monday",
+                            "tuesday",
+                            "wednesday",
+                            "thursday",
+                            "friday",
+                            "saturday",
+                            "sunday",
+                        )
+                    ],
+                }
+                for s in self._services
+                if s["service_id"] == service_id
+            ),
+            None,
+        )
+        if service is None:
+            return False
+        weekday = service["days"][day.weekday()]
+        return service["start_date"] <= day <= service["end_date"] and weekday
+
+    async def services_from_feed(self, feed: GtfsFeed) -> list[dict[str, Any]]:
+        return [
+            {
+                "service_id": s.service_id,
+                "monday": s.monday,
+                "tuesday": s.tuesday,
+                "wednesday": s.wednesday,
+                "thursday": s.thursday,
+                "friday": s.friday,
+                "saturday": s.saturday,
+                "sunday": s.sunday,
+                "start_date": s.start_date.strftime("%Y%m%d"),
+                "end_date": s.end_date.strftime("%Y%m%d"),
+            }
+            for s in feed.services
+        ]
+
+    async def route_of_trip(self, trip_id: str) -> str | None:
+        if self._trip_route is None:
+            await self.warm_caches()
+        assert self._trip_route is not None
+        return self._trip_route.get(trip_id)
+
+
+# ---------------------------------------------------------------------- #
+# Shared helpers
+# ---------------------------------------------------------------------- #
+
+
+def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    to_rad = math.radians
+    d_lat = to_rad(lat2 - lat1)
+    d_lon = to_rad(lon2 - lon1)
+    a = (
+        math.sin(d_lat / 2) ** 2
+        + math.cos(to_rad(lat1)) * math.cos(to_rad(lat2)) * math.sin(d_lon / 2) ** 2
+    )
+    return 2 * EARTH_RADIUS_M * math.asin(math.sqrt(a))
+
+
+def polyline_length(points: list[list[float]]) -> float:
+    return _polyline_length(points)
+
+
+def _polyline_length(points: list[list[float]]) -> float:
+    total = 0.0
+    for a, b in zip(points, points[1:], strict=False):
+        total += haversine_m(a[0], a[1], b[0], b[1])
+    return round(total)
+
+
+def project_onto_polyline(points: list[list[float]], lat: float, lon: float) -> tuple[float, float]:
+    """Fraction + distance-remaining of a position along a polyline.
+
+    Returns (fraction_along, metres_remaining_to_end) using nearest segment
+    midpoint projection, which is accurate enough for progress display.
+    """
+    if not points:
+        return 0.0, 0.0
+    if len(points) == 1:
+        return 0.0, 0.0
+    best_index = 0
+    best_distance = float("inf")
+    for i, (lat_p, lon_p) in enumerate(points):
+        d = haversine_m(lat, lon, lat_p, lon_p)
+        if d < best_distance:
+            best_distance = d
+            best_index = i
+    fraction = best_index / (len(points) - 1)
+    remaining = _polyline_length(points[best_index:])
+    return fraction, remaining
+
+
+def seconds_to_epoch_for_day(seconds: int, day: date) -> float:
+    """GTFS time (seconds from noon-12h of the service day) to a UTC epoch.
+
+    Handles times beyond 24:00:00 by rolling into following days, anchored to
+    the Asia/Kolkata service-day calendar."""
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo(TZ_IDENTIFIER)
+    noon = datetime(day.year, day.month, day.day, 12, 0, 0, tzinfo=tz)
+    return (noon + timedelta(seconds=seconds - 12 * 3600)).timestamp()

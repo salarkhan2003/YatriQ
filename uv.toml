@@ -1,0 +1,6 @@
+# Workspace-local uv configuration.
+# cache-dir is pinned inside the repository so tool caches never depend on the
+# user profile (the user-level uv cache was unwritable in this environment).
+# The original .uv-cache directory had a broken inherited ACL and was retired.
+cache-dir = ".uv-cache2"
+python-downloads = "never"

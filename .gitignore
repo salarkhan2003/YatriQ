@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+.venv/
+
+# Build and test output
+.expo/
+apps/mobile/.expo/
+dist/
+coverage/
+htmlcov/
+.pytest_cache/
+.ruff_cache/
+*.tsbuildinfo
+
+# Environment (commit examples only)
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.coverage
+
+# Local data and tool caches
+var/
+.uv-cache/
+.npm-cache/
+# Host-only Vite verification helper (not part of the application)
+apps/web/vite.verify.config.mjs
+
+# Logs
+*.log
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

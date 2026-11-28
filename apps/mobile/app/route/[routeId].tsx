@@ -1,0 +1,311 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View, ScrollView } from 'react-native';
+import MapView from 'react-native-maps';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import type { Vehicle } from '../../src/models/transit';
+import type { RouteDetail } from '../../src/services/transit/source';
+import { getTransitSource } from '../../src/services/transit/source';
+import { useFavoritesStore } from '../../src/store/favorites';
+import { useHaptics } from '../../src/hooks/use-haptics';
+import { LiveBadge } from '../../src/components/LiveBadge';
+import { BusMarker, StopMarker } from '../../src/components/map/markers';
+import { RouteLine } from '../../src/components/map/RouteLine';
+import { MapZoomControls } from '../../src/components/map/MapZoomControls';
+import { DataSourceBadge } from '../../src/components/ui/DataSourceBadge';
+import { SkeletonRow } from '../../src/components/ui/Skeleton';
+import { EmptyState } from '../../src/components/ui/EmptyState';
+import { useTheme } from '../../src/theme/ThemeProvider';
+import { palette } from '../../src/theme/tokens';
+
+/** Route details: real route geometry, real stops, vehicles currently on it. */
+export default function RouteDetailScreen() {
+  const theme = useTheme();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const mapRef = useRef<MapView>(null);
+  const haptics = useHaptics();
+  const { routeId } = useLocalSearchParams<{ routeId: string }>();
+  const source = useMemo(() => getTransitSource(), []);
+
+  const [detail, setDetail] = useState<RouteDetail | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const saved = useFavoritesStore((s) => s.saved.some((i) => i.id === routeId));
+  const toggleSaved = useFavoritesStore((s) => s.toggleSaved);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const result = await source.routeDetail(routeId);
+        if (cancelled) return;
+        if (result === null) setNotFound(true);
+        else {
+          setDetail(result);
+          setError(null);
+        }
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err : new Error('Route unavailable'));
+      }
+    }
+    void load();
+    const timer = setInterval(load, 12000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [source, routeId]);
+
+  /** Frame the whole corridor: prefer the road shape, fall back to stops. */
+  const region = useMemo(() => {
+    const pts: [number, number][] =
+      detail?.shape && detail.shape.length > 1
+        ? detail.shape
+        : (detail?.stops ?? []).map((s) => [s.latitude, s.longitude]);
+    if (pts.length === 0) return null;
+    const lats = pts.map((p) => p[0]);
+    const lons = pts.map((p) => p[1]);
+    return {
+      latitude: (Math.min(...lats) + Math.max(...lats)) / 2,
+      longitude: (Math.min(...lons) + Math.max(...lons)) / 2,
+      latitudeDelta: Math.max(0.04, (Math.max(...lats) - Math.min(...lats)) * 1.35),
+      longitudeDelta: Math.max(0.04, (Math.max(...lons) - Math.min(...lons)) * 1.35),
+    };
+  }, [detail?.shape, detail?.stops]);
+
+  const openVehicle = (vehicle: Vehicle) => {
+    haptics.tap();
+    router.push(`/bus/${vehicle.id}`);
+  };
+
+  if (notFound) {
+    return (
+      <View style={[styles.fill, styles.centered, { backgroundColor: theme.colors.background }]}>
+        <EmptyState
+          title="Route not found"
+          message="This route is not present in the current APSRTC dataset."
+        />
+        <Pressable onPress={() => router.back()} style={styles.backLink}>
+          <Text style={[theme.typography.subheading, { color: theme.colors.mint }]}>Go back</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  const routeColor = detail?.route.color ?? palette.mint500;
+
+  return (
+    <View style={styles.fill}>
+      <MapView
+        ref={mapRef}
+        style={styles.fill}
+        initialRegion={
+          region ?? {
+            latitude: detail?.stops[0]?.latitude || 16.5062,
+            longitude: detail?.stops[0]?.longitude || 80.648,
+            latitudeDelta: 0.08,
+            longitudeDelta: 0.08,
+          }
+        }
+        showsUserLocation={false}
+        showsCompass={false}
+        toolbarEnabled={false}
+      >
+        <RouteLine shape={detail?.shape ?? []} color={routeColor} />
+        {detail?.stops.map((s) => (
+          <StopMarker key={s.id} stop={s} onPress={() => router.push(`/stop/${s.id}`)} />
+        ))}
+        {detail?.vehicles.map((v) => (
+          <BusMarker key={v.id} vehicle={v} color={routeColor} onPress={() => openVehicle(v)} />
+        ))}
+      </MapView>
+
+      <MapZoomControls mapRef={mapRef} topOffset={120} />
+
+      <Animated.View entering={FadeInDown.duration(320)} style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+          onPress={() => router.back()}
+          style={({ pressed }) => [styles.circle, { backgroundColor: theme.dark ? 'rgba(16,28,23,0.92)' : 'rgba(255,255,255,0.95)' }, pressed && { opacity: 0.8 }]}
+        >
+          <Ionicons name="arrow-back" size={20} color={theme.colors.text} />
+        </Pressable>
+        <View style={[styles.routeHeader, { backgroundColor: theme.dark ? 'rgba(16,28,23,0.92)' : 'rgba(255,255,255,0.95)' }]}>
+          <View style={[styles.routeBadge, { backgroundColor: routeColor }]} />
+          <View style={{ flex: 1 }}>
+            <Text style={[theme.typography.heading, { color: theme.colors.text }]}>
+              {detail ? detail.route.shortName : routeId}
+            </Text>
+            <Text style={[theme.typography.label, { color: theme.colors.textMuted }]} numberOfLines={2}>
+              {detail?.route.longName ?? 'Loading route…'}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={saved ? 'Remove from saved' : 'Save route'}
+            onPress={() => {
+              haptics.success();
+              toggleSaved({
+                id: routeId,
+                kind: 'route',
+                label: detail?.route.shortName ?? routeId,
+                detail: detail?.route.longName ?? '',
+              });
+            }}
+            hitSlop={10}
+            style={({ pressed }) => [styles.circle, pressed && { opacity: 0.7 }]}
+          >
+            <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={19} color={saved ? theme.colors.mint : theme.colors.textSecondary} />
+          </Pressable>
+        </View>
+      </Animated.View>
+
+      <View style={styles.notice}>
+        <DataSourceBadge />
+      </View>
+
+      <Animated.View
+        entering={FadeInUp.delay(120).duration(320)}
+        style={[styles.panel, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border, ...theme.shadow.sheet }]}
+      >
+        <View style={styles.panelHead}>
+          <Text style={[theme.typography.micro, { color: theme.colors.textMuted, letterSpacing: 1.1 }]}>
+            {detail ? `${detail.vehicles.length} BUSES ON ROUTE` : '…'}
+          </Text>
+          {detail?.route.desc ? (
+            <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>{detail.route.desc}</Text>
+          ) : null}
+        </View>
+
+        <ScrollView style={styles.panelScroll} nestedScrollEnabled showsVerticalScrollIndicator={false}>
+          {error ? (
+            <EmptyState
+              compact
+              title="Route unavailable"
+              message="Could not reach the Yatriq API. Pull back and try again in a moment."
+            />
+          ) : detail === null ? (
+            <View style={{ gap: 10 }}>
+              <SkeletonRow />
+              <SkeletonRow />
+            </View>
+          ) : detail.vehicles.length === 0 ? (
+            <EmptyState
+              compact
+              title="No buses on route right now"
+              message="Positions appear the moment the live feed reports a bus on this corridor."
+            />
+          ) : (
+            detail.vehicles.map((v) => (
+              <Pressable key={v.id} onPress={() => openVehicle(v)} style={({ pressed }) => [styles.vehicleRow, pressed && { opacity: 0.75 }]}>
+                <View style={[styles.vehicleIcon, { backgroundColor: theme.colors.mintSoft }]}>
+                  <Ionicons name="bus" size={17} color={theme.colors.mint} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[theme.typography.subheading, { color: theme.colors.text }]}>{v.label}</Text>
+                  <Text style={[theme.typography.label, { color: theme.colors.textMuted }]} numberOfLines={1}>
+                    {v.headsign ?? 'Towards…'} · {v.serviceNumber ?? ''}
+                  </Text>
+                </View>
+                <LiveBadge state={v.state} size="sm" />
+              </Pressable>
+            ))
+          )}
+        </ScrollView>
+
+        <View style={[styles.stopsHead, { borderTopColor: theme.colors.border }]}>
+          <Text style={[theme.typography.micro, { color: theme.colors.textMuted, letterSpacing: 1.1 }]}>
+            STOPS{detail ? ` · ${detail.stops.length}` : ''}
+          </Text>
+        </View>
+        <ScrollView style={styles.panelScroll} nestedScrollEnabled showsVerticalScrollIndicator={false}>
+          {detail === null ? (
+            <SkeletonRow />
+          ) : (
+            detail.stops.map((s, i, all) => (
+              <Pressable key={`${s.id}-${s.sequence}`} onPress={() => router.push(`/stop/${s.id}`)} style={({ pressed }) => [styles.stopRow, pressed && { opacity: 0.7 }]}>
+                <View style={styles.stopLine}>
+                  <View style={[styles.stopDot, { borderColor: routeColor }]} />
+                  {i < all.length - 1 && <View style={[styles.stopConnect, { backgroundColor: theme.colors.border }]} />}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[theme.typography.body, { color: theme.colors.text }]} numberOfLines={1}>
+                    {s.name}
+                  </Text>
+                  {s.scheduled ? (
+                    <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>dep. {s.scheduled}</Text>
+                  ) : null}
+                </View>
+              </Pressable>
+            ))
+          )}
+        </ScrollView>
+      </Animated.View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  centered: { alignItems: 'center', justifyContent: 'center', gap: 12 },
+  backLink: { padding: 10 },
+  topBar: {
+    position: 'absolute',
+    left: 18,
+    right: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  circle: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  routeHeader: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'transparent',
+  },
+  routeBadge: { width: 10, height: 34, borderRadius: 5 },
+  notice: { position: 'absolute', top: 128, alignSelf: 'center' },
+  panel: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingTop: 14,
+    maxHeight: 470,
+  },
+  panelHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    marginBottom: 10,
+  },
+  panelScroll: { paddingHorizontal: 20, gap: 4, maxHeight: 170 },
+  vehicleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
+  vehicleIcon: { width: 40, height: 40, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  stopsHead: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 10, paddingTop: 12, paddingHorizontal: 20 },
+  stopRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 7 },
+  stopLine: { alignItems: 'center', width: 14 },
+  stopDot: { width: 11, height: 11, borderRadius: 6, borderWidth: 2.5, backgroundColor: 'transparent' },
+  stopConnect: { position: 'absolute', top: 11, width: 2, height: 22 },
+});

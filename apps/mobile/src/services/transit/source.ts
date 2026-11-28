@@ -1,0 +1,317 @@
+/**
+ * TransitSource — the single seam between the UI and transit data.
+ *
+ * LiveTransitSource talks to the Yatriq API, which serves the operator's
+ * open transit feed (live vehicle positions, schedules, predictions).
+ * There is no synthetic fallback: when the feed is unreachable the UI says
+ * so instead of inventing data.
+ */
+import type { Arrival, NextStop, StopArrivals, TransitRoute, TransitStop, Vehicle } from '../../models/transit';
+import { config } from '../config';
+// API origin selection lives in services/http (candidate probing); all URLs
+// passed to request() are path-only so the winning base is applied there.
+import { request } from '../http';
+
+export interface TransitSource {
+  readonly id: 'live';
+  listRoutes(): Promise<TransitRoute[]>;
+  routeDetail(routeId: string): Promise<RouteDetail | null>;
+  listStops(): Promise<TransitStop[]>;
+  nearbyStops(latitude: number, longitude: number, limit?: number): Promise<TransitStop[]>;
+  listVehicles(): Promise<Vehicle[]>;
+  routeVehicles(routeId: string): Promise<Vehicle[]>;
+  vehicleDetail(vehicleId: string): Promise<VehicleDetail | null>;
+  stopArrivals(stopId: string): Promise<StopArrivals>;
+  search(term: string): Promise<{ routes: TransitRoute[]; stops: TransitStop[] }>;
+  feedStatus(): Promise<FeedStatus | null>;
+}
+
+export interface RouteDetail {
+  route: TransitRoute;
+  stops: Array<TransitStop & { sequence: number; scheduled?: string }>;
+  /** Road geometry [[lat, lon], ...] from the GTFS shapes. */
+  shape: [number, number][] | null;
+  vehicles: Vehicle[];
+}
+
+export interface VehicleDetail {
+  vehicle: Vehicle;
+  trip: { tripId: string; headsign?: string; serviceNumber?: string; startDate?: string } | null;
+  route: TransitRoute | null;
+  nextStops: NextStop[];
+  progress: number | null;
+  /** Road geometry [[lat, lon], ...] when the trip's shape is known. */
+  shape?: [number, number][] | null;
+  freshness?: {
+    feedTime?: number;
+    ageSeconds?: number | null;
+    fresh?: boolean;
+  };
+}
+
+export interface FeedStatus {
+  persistence: string;
+  realtime: {
+    feedTime?: number;
+    ageSeconds?: number | null;
+    fresh?: boolean;
+    vehicles: number;
+    vehiclesMatched: number;
+    vehiclesUnmatched: number;
+    tripUpdates: number;
+    errors: string[];
+  };
+  source: {
+    provider: string;
+    licence: string;
+    attribution: string;
+    repository?: string;
+    staticFeedVersion?: string;
+  };
+}
+
+export class SourceUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SourceUnavailableError';
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Shared mapping helpers                                              */
+/* ------------------------------------------------------------------ */
+
+const ROUTE_TINTS = ['#3FC98F', '#5BB8E8', '#C9A6F0', '#F0B355', '#F08370', '#6FE3B2', '#8FC7F2'];
+
+/** Deterministic display tint per route id (visual identity only, not data). */
+function tintForRoute(routeId: string): string {
+  let hash = 0;
+  for (let i = 0; i < routeId.length; i++) {
+    hash = (hash * 31 + routeId.charCodeAt(i)) >>> 0;
+  }
+  return ROUTE_TINTS[hash % ROUTE_TINTS.length]!;
+}
+
+function mapRoute(raw: Record<string, unknown>): TransitRoute {
+  const id = String(raw.id ?? raw.route_id ?? '');
+  return {
+    id,
+    shortName: String(raw.shortName ?? raw.short_name ?? id),
+    longName: String(raw.longName ?? raw.long_name ?? ''),
+    desc: raw.desc ? String(raw.desc) : undefined,
+    color: tintForRoute(id),
+  };
+}
+
+function mapStop(raw: Record<string, unknown>): TransitStop {
+  return {
+    id: String(raw.id ?? raw.stop_id ?? ''),
+    name: String(raw.name ?? ''),
+    code: raw.code ? String(raw.code) : undefined,
+    latitude: Number(raw.latitude ?? raw.lat ?? 0),
+    longitude: Number(raw.longitude ?? raw.lon ?? 0),
+    distanceM:
+      raw.distanceM !== undefined && raw.distanceM !== null
+        ? Number(raw.distanceM)
+        : raw.distance_m !== undefined && raw.distance_m !== null
+          ? Number(raw.distance_m)
+          : undefined,
+  };
+}
+
+function mapVehicle(raw: Record<string, unknown>): Vehicle {
+  const updatedAt = Number(raw.updatedAt ?? raw.timestamp ?? 0);
+  const ageSeconds = updatedAt > 0 ? Date.now() / 1000 - updatedAt : Infinity;
+  const backendState = String(raw.state ?? 'stale');
+  const stale = ageSeconds > config.staleAfterSeconds;
+  return {
+    id: String(raw.id ?? raw.vehicle_id ?? ''),
+    routeId: String(raw.routeId ?? raw.route_id ?? 'unknown'),
+    label: String(raw.label ?? 'Bus'),
+    latitude: Number(raw.latitude ?? 0),
+    longitude: Number(raw.longitude ?? 0),
+    bearing: Number(raw.bearing ?? 0),
+    updatedAt,
+    state: stale
+      ? 'stale'
+      : backendState === 'delayed' || backendState === 'live'
+        ? backendState
+        : 'live',
+    source: 'apsrtc-gps' as const,
+    speed: raw.speed !== undefined ? Number(raw.speed) : undefined,
+    tripId: raw.tripId || raw.trip_id ? String(raw.tripId ?? raw.trip_id) : undefined,
+    headsign: raw.headsign ? String(raw.headsign) : undefined,
+    serviceNumber: raw.serviceNumber ? String(raw.serviceNumber) : undefined,
+    tripMatched: raw.tripMatched === true || raw.trip_matched === true,
+    progress: raw.progress !== undefined && raw.progress !== null ? Number(raw.progress) : undefined,
+  };
+}
+
+function mapArrival(raw: Record<string, unknown>): Arrival {
+  return {
+    tripId: String(raw.tripId ?? raw.trip_id ?? ''),
+    routeId: String(raw.routeId ?? raw.route_id ?? ''),
+    headsign: String(raw.headsign ?? ''),
+    serviceNumber: raw.serviceNumber ? String(raw.serviceNumber) : undefined,
+    stopSequence: Number(raw.stopSequence ?? raw.stop_sequence ?? 0),
+    scheduled: Number(raw.scheduled ?? raw.scheduledTime ?? 0),
+    predicted: raw.predicted ? Number(raw.predicted) : raw.predictedTime ? Number(raw.predictedTime) : undefined,
+    delaySeconds: raw.delaySeconds !== undefined && raw.delaySeconds !== null ? Number(raw.delaySeconds) : undefined,
+    estimate: raw.estimate ? Number(raw.estimate) : raw.estimateTime ? Number(raw.estimateTime) : undefined,
+    source: (String(raw.source ?? 'scheduled') as Arrival['source']) ?? 'scheduled',
+    liveVehicleId: raw.liveVehicleId ? String(raw.liveVehicleId) : undefined,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Live source — Yatriq API over real APSRTC open data                 */
+/* ------------------------------------------------------------------ */
+
+class LiveTransitSource implements TransitSource {
+  readonly id = 'live' as const;
+
+  private routesCache: TransitRoute[] | null = null;
+  private stopsCache: TransitStop[] | null = null;
+
+  private async get<T>(path: string): Promise<T> {
+    return request<T>(path);
+  }
+
+  async listRoutes(): Promise<TransitRoute[]> {
+    if (this.routesCache) return this.routesCache;
+    // Full network list (cached once): route colours and search completeness
+    // depend on it — a partial list makes most buses render without their tint.
+    const data = await this.get<{ routes: Record<string, unknown>[] }>(`/api/v1/routes?limit=10000`);
+    this.routesCache = data.routes.map(mapRoute);
+    return this.routesCache;
+  }
+
+  async routeDetail(routeId: string): Promise<RouteDetail | null> {
+    try {
+      const data = await this.get<Record<string, unknown>>(`/api/v1/routes/${encodeURIComponent(routeId)}`);
+      const route = mapRoute((data.route ?? {}) as Record<string, unknown>);
+      const stops = ((data.stops ?? []) as Record<string, unknown>[]).map((s) => ({
+        ...mapStop(s),
+        sequence: Number(s.sequence ?? 0),
+        scheduled: s.scheduled ? String(s.scheduled) : undefined,
+      }));
+      const shape = Array.isArray(data.shape) ? (data.shape as [number, number][]) : null;
+      const vehicles = ((data.vehicles ?? []) as Record<string, unknown>[]).map((v) => mapVehicle(v));
+      return { route, stops, shape, vehicles };
+    } catch (error) {
+      if (error instanceof Error && 'status' in error && (error as { status?: number }).status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async listStops(): Promise<TransitStop[]> {
+    if (this.stopsCache) return this.stopsCache;
+    const data = await this.get<{ stops: Record<string, unknown>[] }>(`/api/v1/stops?limit=100`);
+    this.stopsCache = data.stops.map(mapStop);
+    return this.stopsCache;
+  }
+
+  async nearbyStops(latitude: number, longitude: number, limit = 6): Promise<TransitStop[]> {
+    const data = await this.get<{ stops: Record<string, unknown>[] }>(
+      `/api/v1/stops/nearby?lat=${latitude}&lon=${longitude}&limit=${limit}`,
+    );
+    return data.stops.map(mapStop);
+  }
+
+  async listVehicles(): Promise<Vehicle[]> {
+    const data = await this.get<{ vehicles: Record<string, unknown>[] }>(`/api/v1/vehicles?limit=800`);
+    return data.vehicles.map((v) => mapVehicle(v));
+  }
+
+  async routeVehicles(routeId: string): Promise<Vehicle[]> {
+    if (!routeId) return this.listVehicles();
+    const data = await this.get<{ vehicles: Record<string, unknown>[] }>(
+      `/api/v1/vehicles?routeId=${encodeURIComponent(routeId)}`,
+    );
+    return data.vehicles.map((v) => mapVehicle(v));
+  }
+
+  async vehicleDetail(vehicleId: string): Promise<VehicleDetail | null> {
+    try {
+      const data = await this.get<Record<string, unknown>>(
+        `/api/v1/vehicles/${encodeURIComponent(vehicleId)}`,
+      );
+      const vehicleRaw = (data.vehicle ?? {}) as Record<string, unknown>;
+      const vehicle = { ...mapVehicle(vehicleRaw), source: 'apsrtc-gps' as const };
+      const tripRaw = (data.trip ?? null) as Record<string, unknown> | null;
+      const routeRaw = (data.route ?? null) as Record<string, unknown> | null;
+      return {
+        vehicle,
+        trip: tripRaw
+          ? {
+              tripId: String(tripRaw.trip_id ?? ''),
+              headsign: tripRaw.headsign ? String(tripRaw.headsign) : undefined,
+              serviceNumber: tripRaw.short_name ? String(tripRaw.short_name) : undefined,
+              startDate: tripRaw.start_date ? String(tripRaw.start_date) : undefined,
+            }
+          : null,
+        route: routeRaw ? mapRoute(routeRaw) : null,
+        nextStops: ((data.nextStops ?? []) as Record<string, unknown>[]).map((s) => ({
+          stopId: String(s.stopId ?? ''),
+          name: s.name ? String(s.name) : undefined,
+          latitude: s.latitude !== undefined && s.latitude !== null ? Number(s.latitude) : undefined,
+          longitude: s.longitude !== undefined && s.longitude !== null ? Number(s.longitude) : undefined,
+          stopSequence: Number(s.stopSequence ?? 0),
+          scheduledTime: s.scheduledTime ? Number(s.scheduledTime) : undefined,
+          predictedTime: s.predictedTime ? Number(s.predictedTime) : null,
+          delaySeconds: s.delaySeconds !== undefined && s.delaySeconds !== null ? Number(s.delaySeconds) : null,
+          estimateTime: s.estimateTime ? Number(s.estimateTime) : null,
+          source: (String(s.source ?? 'scheduled') as NextStop['source']) ?? 'scheduled',
+        })),
+        progress: data.progress !== undefined && data.progress !== null ? Number(data.progress) : null,
+        shape: Array.isArray(data.shape) ? (data.shape as [number, number][]) : null,
+        freshness: (data.freshness ?? undefined) as VehicleDetail['freshness'],
+      };
+    } catch (error) {
+      if (error instanceof Error && 'status' in error && (error as { status?: number }).status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async stopArrivals(stopId: string): Promise<StopArrivals> {
+    const data = await this.get<Record<string, unknown>>(
+      `/api/v1/stops/${encodeURIComponent(stopId)}/arrivals`,
+    );
+    const stopRaw = (data.stop ?? {}) as Record<string, unknown>;
+    return {
+      stop: mapStop(stopRaw),
+      arrivals: ((data.arrivals ?? []) as Record<string, unknown>[]).map(mapArrival),
+      freshness: (data.freshness ?? undefined) as StopArrivals['freshness'],
+    };
+  }
+
+  async search(term: string): Promise<{ routes: TransitRoute[]; stops: TransitStop[] }> {
+    const q = term.trim();
+    if (!q) return { routes: [], stops: [] };
+    const data = await this.get<{ routes: Record<string, unknown>[]; stops: Record<string, unknown>[] }>(
+      `/api/v1/search?q=${encodeURIComponent(q)}`,
+    );
+    return { routes: data.routes.map(mapRoute), stops: data.stops.map(mapStop) };
+  }
+
+  async feedStatus(): Promise<FeedStatus | null> {
+    try {
+      return await this.get<FeedStatus>(`/api/v1/feeds/status`);
+    } catch {
+      return null;
+    }
+  }
+}
+
+let instance: TransitSource | null = null;
+
+export function getTransitSource(): TransitSource {
+  if (!instance) {
+    instance = new LiveTransitSource();
+  }
+  return instance;
+}

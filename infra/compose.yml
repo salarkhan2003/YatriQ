@@ -1,0 +1,43 @@
+name: yatriq-infra
+
+# Optional backing services only. The applications run on the host during local
+# development; this file is an alternative for developers who already use Docker.
+services:
+  postgres:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-yatriq}
+      POSTGRES_USER: ${POSTGRES_USER:-yatriq}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-yatriq}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - yatriq-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-yatriq} -d ${POSTGRES_DB:-yatriq}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "60", "1", "--loglevel", "warning"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - yatriq-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  yatriq-postgres-data:
+  yatriq-redis-data:

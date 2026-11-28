@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "Yatriq",
+    "slug": "yatriq",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "yatriq",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "backgroundColor": "#0B1512",
+    "splash": {
+      "backgroundColor": "#0B1512"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.yatriq.mobile",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Yatriq uses your location to show nearby APSRTC bus stops and live arrivals.",
+        "UIBackgroundModes": []
+      }
+    },
+    "android": {
+      "package": "app.yatriq.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B1512",
+        "foregroundImage": "./assets/adaptive-icon.png"
+      },
+      "edgeToEdgeEnabled": true,
+      "config": {
+        "googleMaps": {
+          "apiKey": "YOUR_ANDROID_GOOGLE_MAPS_API_KEY"
+        }
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      "expo-splash-screen",
+      "expo-location"
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}
