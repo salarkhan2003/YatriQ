@@ -19,7 +19,7 @@ import httpx
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from yatriq_api.core.config import Settings, get_settings
-from yatriq_api.feeds.gtfs import parse_gtfs_zip
+from yatriq_api.feeds.gtfs import parse_gtfs_static
 from yatriq_api.feeds.live import LiveContext
 from yatriq_api.feeds.realtime import RealtimeFeedClient, mark_trip_matches
 from yatriq_api.store.transit import TransitRepository, try_connect
@@ -99,18 +99,24 @@ def _services_payload(feed: Any) -> dict[str, Any]:
 async def _load_feed_into(box: TransitState) -> None:
     zip_path = await ensure_gtfs_available(box.settings, Path("var/gtfs"))
     logger.info("Parsing GTFS feed %s", zip_path)
-    feed = parse_gtfs_zip(zip_path)
+    # Header files only; stop_times/shapes are streamed into the store from the
+    # ZIP so the whole feed never sits in memory (bounded-host safe).
+    feed = parse_gtfs_static(zip_path)
     logger.info(
-        "Parsed GTFS: %s routes, %s trips, %s stops, %s stop_times",
+        "Parsed GTFS headers: %s routes, %s trips, %s stops",
         len(feed.routes),
         len(feed.trips),
         len(feed.stops),
-        len(feed.stop_times),
     )
     service_payload = _services_payload(feed)
     counts = await box.repo.load_feed(
-        feed, source=str(zip_path), licence=ODBL_LICENCE, services_payload=service_payload
+        zip_path,
+        feed,
+        source=str(zip_path),
+        licence=ODBL_LICENCE,
+        services_payload=service_payload,
     )
+    logger.info("Loaded GTFS into store: %s", counts)
     box.load_report = counts
     box.feed_version = feed.info.version
     box.feed_source = "https://github.com/reclaimchennai/apsrtc"

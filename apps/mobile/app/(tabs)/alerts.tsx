@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Screen } from '../../src/components/ui/Screen';
 import { SpinningRefreshIcon } from '../../src/components/ui/RefreshButton';
-import { SkeletonRow } from '../../src/components/ui/Skeleton';
+import { BusLoader } from '../../src/components/ui/Lottie';
 import { useFavoritesStore } from '../../src/store/favorites';
 import { useRemindersStore } from '../../src/store/reminders';
 import { cancelAllReminders, cancelArrivalReminder } from '../../src/services/notifications';
@@ -215,7 +215,6 @@ export default function AlertsScreen() {
                   backgroundColor: active ? theme.colors.mint : theme.colors.surface,
                   borderColor: active ? theme.colors.mint : theme.colors.border,
                 },
-                active && theme.shadow.card,
               ]}
             >
               <Text
@@ -237,9 +236,7 @@ export default function AlertsScreen() {
 
       {loading && !vehicles ? (
         <View style={styles.section}>
-          <SkeletonRow />
-          <SkeletonRow />
-          <SkeletonRow />
+          <BusLoader size={100} label="Checking the network…" />
         </View>
       ) : (
         <Animated.View entering={FadeInUp.duration(260)} style={styles.body}>

@@ -24,7 +24,7 @@ import { RouteLine } from '../../src/components/map/RouteLine';
 import { MapZoomControls } from '../../src/components/map/MapZoomControls';
 import { DataSourceBadge } from '../../src/components/ui/DataSourceBadge';
 import { RefreshButton, SpinningRefreshIcon } from '../../src/components/ui/RefreshButton';
-import { SkeletonRow } from '../../src/components/ui/Skeleton';
+import { BusLoader } from '../../src/components/ui/Lottie';
 import { useSafeTop } from '../../src/components/ui/Screen';
 import {
   formatDistance,
@@ -814,7 +814,7 @@ export default function HomeScreen() {
                     UPCOMING STOPS & LIVE ETA
                   </Text>
                   {loadingDetail && !selectedDetail ? (
-                    <SkeletonRow />
+                    <BusLoader size={48} />
                   ) : selectedDetail && selectedDetail.nextStops.length > 0 ? (
                     selectedDetail.nextStops.slice(0, 3).map((ns, idx) => {
                       const etaEpoch = ns.predictedTime ?? ns.estimateTime ?? ns.scheduledTime ?? null;
@@ -1009,7 +1009,7 @@ export default function HomeScreen() {
                 </View>
 
                 {loadingStopArrivals && !selectedStopArrivals ? (
-                  <SkeletonRow />
+                  <BusLoader size={48} />
                 ) : selectedStopArrivals && selectedStopArrivals.arrivals.length > 0 ? (
                   selectedStopArrivals.arrivals.slice(0, 3).map((a, idx) => {
                     const etaEpoch = a.predicted ?? a.estimate ?? a.scheduled;
@@ -1203,11 +1203,7 @@ export default function HomeScreen() {
             </View>
             <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
               {nearby === null ? (
-                <View style={{ gap: 10, paddingVertical: 6 }}>
-                  <SkeletonRow />
-                  <SkeletonRow />
-                  <SkeletonRow />
-                </View>
+                <BusLoader size={84} label="Finding nearby stops…" />
               ) : nearby.length === 0 ? (
                 <View style={[styles.row, { opacity: 0.75 }]}>
                   <View style={[styles.rowIcon, { backgroundColor: theme.colors.surfacePressed }]}>
@@ -1282,7 +1278,7 @@ export default function HomeScreen() {
             </View>
             {activeRoutes === null ? (
               <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
-                <SkeletonRow />
+                <BusLoader size={64} label="Loading live routes…" />
               </View>
             ) : activeRoutes.length === 0 ? (
               <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>

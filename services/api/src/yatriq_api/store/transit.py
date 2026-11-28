@@ -11,22 +11,23 @@ from __future__ import annotations
 import json
 import logging
 import math
-from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import MetaData, delete, func, insert, or_, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from yatriq_api.core.config import asyncpg_connect_args, normalize_database_url
-from yatriq_api.feeds.gtfs import GtfsFeed
+from yatriq_api.feeds.gtfs import GtfsFeed, iter_shape_rows, iter_stop_time_batches
 from yatriq_api.store.schema import feed_meta, routes, shapes, stop_times, stops, trips
 
 logger = logging.getLogger(__name__)
 
 EARTH_RADIUS_M = 6_371_000.0
 TZ_IDENTIFIER = "Asia/Kolkata"
+SHAPE_INSERT_BATCH = 500
 
 
 async def try_connect(database_url: str, label: str) -> tuple[Any, str] | None:
@@ -99,18 +100,27 @@ class TransitRepository:
 
     async def load_feed(
         self,
+        zip_path: Path,
         feed: GtfsFeed,
         source: str,
         licence: str,
         services_payload: dict[str, Any] | None = None,
     ) -> dict[str, int]:
-        """Replace all transit tables with the parsed feed. Returns counts."""
+        """Replace all transit tables with the parsed feed. Returns counts.
+
+        ``feed`` carries the small header files; stop_times and shapes are
+        streamed from the ZIP in bounded batches so peak memory stays far
+        below what a full in-memory feed would need (512 MB-tier hosts).
+        """
+        skipped = dict(feed.skipped_rows or {})
+        sentinel = object()
         async with self.engine.begin() as connection:
             for table in (stop_times, shapes, trips, stops, routes, feed_meta):
                 await connection.execute(delete(table))
 
-            await connection.execute(
-                insert(routes),
+            await self._insert_chunked(
+                connection,
+                routes,
                 [
                     {
                         "route_id": r.route_id,
@@ -122,8 +132,9 @@ class TransitRepository:
                     for r in feed.routes
                 ],
             )
-            await connection.execute(
-                insert(stops),
+            await self._insert_chunked(
+                connection,
+                stops,
                 [
                     {
                         "stop_id": s.stop_id,
@@ -135,8 +146,9 @@ class TransitRepository:
                     for s in feed.stops
                 ],
             )
-            await connection.execute(
-                insert(trips),
+            await self._insert_chunked(
+                connection,
+                trips,
                 [
                     {
                         "trip_id": t.trip_id,
@@ -149,40 +161,54 @@ class TransitRepository:
                     for t in feed.trips
                 ],
             )
-            await connection.execute(
-                insert(stop_times),
-                [
-                    {
-                        "trip_id": st.trip_id,
-                        "stop_sequence": st.stop_sequence,
-                        "stop_id": st.stop_id,
-                        "arrival_raw": st.arrival_time,
-                        "arrival_seconds": st.arrival_seconds,
-                        "departure_seconds": st.departure_seconds,
-                    }
-                    for st in feed.stop_times
-                ],
-            )
 
-            # shapes: aggregate parsed points back per shape_id
-            points_by_shape: dict[str, list[list[float]]] = defaultdict(list)
-            route_of_shape: dict[str, str] = {}
+            # stop_times: streamed in bounded batches, never fully in memory
+            stop_times_count = 0
+            batch_iter = iter_stop_time_batches(zip_path)
+            while (item := next(batch_iter, sentinel)) is not sentinel:
+                batch, skipped_total = item
+                await connection.execute(
+                    insert(stop_times),
+                    [
+                        {
+                            "trip_id": st.trip_id,
+                            "stop_sequence": st.stop_sequence,
+                            "stop_id": st.stop_id,
+                            "arrival_raw": st.arrival_time,
+                            "arrival_seconds": st.arrival_seconds,
+                            "departure_seconds": st.departure_seconds,
+                        }
+                        for st in batch
+                    ],
+                )
+                stop_times_count += len(batch)
+                skipped["stop_times"] = skipped_total
+
+            # shapes: decimated geometry per shape_id, inserted in chunks
             trip_shape_route = {t.shape_id: t.route_id for t in feed.trips if t.shape_id}
-            for point in feed.shapes:
-                points_by_shape[point.shape_id].append([point.lat, point.lon])
-                route_of_shape.setdefault(point.shape_id, trip_shape_route.get(point.shape_id, ""))
-            shape_rows = []
-            for shape_id, points in points_by_shape.items():
+            shapes_count = 0
+            shape_rows: list[dict[str, Any]] = []
+            shape_iter = iter_shape_rows(zip_path)
+            while (item := next(shape_iter, sentinel)) is not sentinel:
+                shape_id, points, skipped_total = item
+                coords = [[p.lat, p.lon] for p in points]
                 shape_rows.append(
                     {
                         "shape_id": shape_id,
-                        "route_id": route_of_shape.get(shape_id, ""),
-                        "points": json.dumps(points, separators=(",", ":")),
-                        "point_count": len(points),
-                        "length_m": _polyline_length(points),
+                        "route_id": trip_shape_route.get(shape_id, ""),
+                        "points": json.dumps(coords, separators=(",", ":")),
+                        "point_count": len(coords),
+                        "length_m": _polyline_length(coords),
                     }
                 )
-            await connection.execute(insert(shapes), shape_rows)
+                skipped["shapes"] = skipped_total
+                if len(shape_rows) >= SHAPE_INSERT_BATCH:
+                    await connection.execute(insert(shapes), shape_rows)
+                    shapes_count += len(shape_rows)
+                    shape_rows = []
+            if shape_rows:
+                await connection.execute(insert(shapes), shape_rows)
+                shapes_count += len(shape_rows)
 
             meta_values = {
                 "feed_version": feed.info.version or "",
@@ -193,9 +219,9 @@ class TransitRepository:
                 "routes_count": str(len(feed.routes)),
                 "trips_count": str(len(feed.trips)),
                 "stops_count": str(len(feed.stops)),
-                "stop_times_count": str(len(feed.stop_times)),
-                "shapes_count": str(len(points_by_shape)),
-                "skipped_rows": json.dumps(feed.skipped_rows or {}),
+                "stop_times_count": str(stop_times_count),
+                "shapes_count": str(shapes_count),
+                "skipped_rows": json.dumps(skipped),
                 "services_json": json.dumps(services_payload or {}),
             }
             await connection.execute(
@@ -210,9 +236,20 @@ class TransitRepository:
             "routes": len(feed.routes),
             "stops": len(feed.stops),
             "trips": len(feed.trips),
-            "stop_times": len(feed.stop_times),
-            "shapes": len(points_by_shape),
+            "stop_times": stop_times_count,
+            "shapes": shapes_count,
         }
+
+    async def _insert_chunked(
+        self,
+        connection: Any,
+        table: Any,
+        rows: list[dict[str, Any]],
+        size: int = 10_000,
+    ) -> None:
+        """Insert rows in bounded chunks to keep transient memory low."""
+        for start in range(0, len(rows), size):
+            await connection.execute(insert(table), rows[start : start + size])
 
     async def get_meta(self) -> dict[str, str]:
         async with self.engine.connect() as connection:

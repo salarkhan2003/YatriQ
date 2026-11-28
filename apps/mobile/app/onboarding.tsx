@@ -8,7 +8,7 @@ import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import appLogo from '../assets/logo.png';
-import { BusIllustration } from '../src/components/transit/BusIllustration';
+import { BusLoader, BusTicketAnimation } from '../src/components/ui/Lottie';
 import { useSafeTop } from '../src/components/ui/Screen';
 import { useOnboardingStore } from '../src/store/onboarding';
 import { useLocation } from '../src/hooks/use-location';
@@ -154,12 +154,19 @@ export default function Onboarding() {
                   end={{ x: 1, y: 1 }}
                   style={styles.getStartedBtn}
                 >
-                  <Text style={styles.getStartedText}>
-                    {finishing ? 'Starting…' : 'Get Started'}
-                  </Text>
-                  <View style={styles.ctaArrow}>
-                    <Ionicons name="arrow-forward" size={18} color="#13885A" />
-                  </View>
+                  {finishing ? (
+                    <View style={styles.ctaLoadingRow}>
+                      <BusLoader size={34} />
+                      <Text style={[styles.getStartedText, styles.ctaLoadingText]}>Starting…</Text>
+                    </View>
+                  ) : (
+                    <>
+                      <Text style={styles.getStartedText}>Get Started</Text>
+                      <View style={styles.ctaArrow}>
+                        <Ionicons name="arrow-forward" size={18} color="#13885A" />
+                      </View>
+                    </>
+                  )}
                 </LinearGradient>
               </Pressable>
 
@@ -242,7 +249,7 @@ function SlideVisual({ kind }: { kind: 'map' | 'eta' | 'ready' }) {
           <Text style={styles.visualMeta}>APSRTC Network</Text>
         </View>
 
-        <BusIllustration width={220} height={130} />
+        <BusTicketAnimation width={230} />
 
         <View style={styles.miniPillRow}>
           <MiniPill icon="bus" label="Live Buses" />
@@ -627,6 +634,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  ctaLoadingRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  ctaLoadingText: { marginLeft: 0 },
   secondaryLink: { alignSelf: 'center', paddingVertical: 6, paddingHorizontal: 12 },
   secondaryLinkText: { color: '#4F6E5F', fontSize: 13, fontWeight: '600' },
 });

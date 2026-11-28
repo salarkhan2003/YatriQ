@@ -223,7 +223,6 @@ export default function SavedScreen() {
                     backgroundColor: active ? theme.colors.mint : theme.colors.surface,
                     borderColor: active ? theme.colors.mint : theme.colors.border,
                   },
-                  active && theme.shadow.card,
                 ]}
               >
                 <Text

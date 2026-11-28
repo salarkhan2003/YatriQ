@@ -9,7 +9,7 @@ import type { TransitStop } from '../../src/models/transit';
 import type { JourneyOption } from '../../src/services/transit/source';
 import { getTransitSource, tintForRoute } from '../../src/services/transit/source';
 import { EmptyState } from '../../src/components/ui/EmptyState';
-import { SkeletonRow } from '../../src/components/ui/Skeleton';
+import { BusLoader } from '../../src/components/ui/Lottie';
 import { useSafeTop } from '../../src/components/ui/Screen';
 import { formatEtaCountdown, inferStopCategory } from '../../src/lib/geo';
 import { useTheme } from '../../src/theme/ThemeProvider';
@@ -432,13 +432,12 @@ export default function JourneyScreen() {
                   backgroundColor: active ? theme.colors.mint : theme.colors.surface,
                   borderColor: active ? theme.colors.mint : theme.colors.border,
                 },
-                active && theme.shadow.card,
                 pressed && { opacity: 0.85 },
               ]}
             >
               <Ionicons
                 name={f.icon}
-                size={13}
+                size={14}
                 color={active ? theme.colors.onMint : theme.colors.textSecondary}
               />
               <Text
@@ -472,11 +471,7 @@ export default function JourneyScreen() {
         ) : error ? (
           <EmptyState compact title="Search failed" message="Could not reach the journey service. Try again in a moment." />
         ) : filtered === null ? (
-          <View style={{ gap: 10, paddingHorizontal: 18, paddingTop: 10 }}>
-            <SkeletonRow />
-            <SkeletonRow />
-            <SkeletonRow />
-          </View>
+          <BusLoader size={100} label="Finding buses…" style={{ marginTop: 32 }} />
         ) : filtered.length === 0 ? (
           <EmptyState
             compact
@@ -678,6 +673,9 @@ const styles = StyleSheet.create({
   filterScroll: { flexGrow: 0, flexShrink: 0, marginTop: 10 },
   filterRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 18, paddingBottom: 4, alignItems: 'center' },
   filterChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 13,

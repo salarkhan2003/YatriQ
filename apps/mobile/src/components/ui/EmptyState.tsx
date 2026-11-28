@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { useTheme } from '../../theme/ThemeProvider';
-import { BusIllustration } from '../transit/BusIllustration';
+import { BusTicketAnimation } from './Lottie';
 
 interface EmptyStateProps {
   title: string;
@@ -11,12 +11,12 @@ interface EmptyStateProps {
   compact?: boolean;
 }
 
-/** Elegant empty state with the Yatriq vehicle illustration. */
+/** Elegant empty state featuring the Yatriq bus-ticket lottie. */
 export function EmptyState({ title, message, action, compact = false }: EmptyStateProps) {
   const theme = useTheme();
   return (
     <View style={[styles.wrap, compact && styles.compact]}>
-      <BusIllustration width={compact ? 120 : 190} height={compact ? 74 : 118} />
+      <BusTicketAnimation width={compact ? 120 : 180} />
       <Text style={[theme.typography.heading, styles.title, { color: theme.colors.text }]}>{title}</Text>
       <Text style={[theme.typography.body, styles.message, { color: theme.colors.textSecondary }]}>
         {message}

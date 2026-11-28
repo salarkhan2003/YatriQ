@@ -11,7 +11,7 @@ import { useRemindersStore } from '../../src/store/reminders';
 import { cancelArrivalReminder, scheduleArrivalReminder } from '../../src/services/notifications';
 import { useHaptics } from '../../src/hooks/use-haptics';
 import { DataSourceBadge } from '../../src/components/ui/DataSourceBadge';
-import { SkeletonRow } from '../../src/components/ui/Skeleton';
+import { BusLoader } from '../../src/components/ui/Lottie';
 import { EmptyState } from '../../src/components/ui/EmptyState';
 import { useSafeTop } from '../../src/components/ui/Screen';
 import { formatEtaCountdown } from '../../src/lib/geo';
@@ -118,10 +118,7 @@ export default function StopDetailScreen() {
         <Text style={[theme.typography.micro, styles.boardTitle, { color: theme.colors.textMuted }]}>UPCOMING ARRIVALS</Text>
 
         {data === null && !error ? (
-          <View style={{ gap: 10, marginTop: 12 }}>
-            <SkeletonRow />
-            <SkeletonRow />
-          </View>
+          <BusLoader size={72} label="Loading arrivals…" />
         ) : error ? (
           <EmptyState
             compact

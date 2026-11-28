@@ -15,7 +15,7 @@ import { RouteLine } from '../../src/components/map/RouteLine';
 import { MapZoomControls } from '../../src/components/map/MapZoomControls';
 import { formatEtaCountdown, formatSpeed, headingLabel } from '../../src/lib/geo';
 import { DataSourceBadge } from '../../src/components/ui/DataSourceBadge';
-import { SkeletonRow } from '../../src/components/ui/Skeleton';
+import { BusLoader } from '../../src/components/ui/Lottie';
 import { useSafeTop } from '../../src/components/ui/Screen';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { useHaptics } from '../../src/hooks/use-haptics';
@@ -113,11 +113,7 @@ export default function BusDetailScreen() {
             </Text>
           </>
         ) : (
-          <>
-            {Array.from({ length: 3 }).map((_, i) => (
-              <SkeletonRow key={i} />
-            ))}
-          </>
+          <BusLoader size={100} label="Tracking this bus…" />
         )}
         <Pressable onPress={() => router.back()} hitSlop={8}>
           <Text style={[theme.typography.subheading, { color: theme.colors.mint }]}>Go back</Text>

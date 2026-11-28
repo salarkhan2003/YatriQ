@@ -16,7 +16,7 @@ import { TRANSIT_MAP_STYLE } from '../../src/components/map/mapStyle';
 import { RouteLine } from '../../src/components/map/RouteLine';
 import { MapZoomControls } from '../../src/components/map/MapZoomControls';
 import { DataSourceBadge } from '../../src/components/ui/DataSourceBadge';
-import { SkeletonRow } from '../../src/components/ui/Skeleton';
+import { BusLoader } from '../../src/components/ui/Lottie';
 import { EmptyState } from '../../src/components/ui/EmptyState';
 import { useSafeTop } from '../../src/components/ui/Screen';
 import { useTheme } from '../../src/theme/ThemeProvider';
@@ -193,10 +193,7 @@ export default function RouteDetailScreen() {
               message="Could not reach the Yatriq API. Pull back and try again in a moment."
             />
           ) : detail === null ? (
-            <View style={{ gap: 10 }}>
-              <SkeletonRow />
-              <SkeletonRow />
-            </View>
+            <BusLoader size={64} label="Finding live buses…" />
           ) : detail.vehicles.length === 0 ? (
             <EmptyState
               compact
@@ -228,7 +225,7 @@ export default function RouteDetailScreen() {
         </View>
         <ScrollView style={styles.panelScroll} nestedScrollEnabled showsVerticalScrollIndicator={false}>
           {detail === null ? (
-            <SkeletonRow />
+            <BusLoader size={56} />
           ) : (
             detail.stops.map((s, i, all) => (
               <Pressable key={`row-${s.id}-${s.sequence}-${i}`} onPress={() => router.push(`/stop/${s.id}`)} style={({ pressed }) => [styles.stopRow, pressed && { opacity: 0.7 }]}>

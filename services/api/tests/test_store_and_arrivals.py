@@ -124,6 +124,7 @@ async def repo() -> TransitRepository:
     zip_path.write_bytes(_mini_gtfs_zip())  # noqa: ASYNC240
     feed = parse_gtfs_zip(zip_path)
     await repository.load_feed(
+        zip_path,
         feed,
         source="test",
         licence="test-licence",
