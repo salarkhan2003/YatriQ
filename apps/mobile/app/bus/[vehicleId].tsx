@@ -4,21 +4,25 @@ import MapView from 'react-native-maps';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getTransitSource } from '../../src/services/transit/source';
 import type { NextStop } from '../../src/models/transit';
 import type { VehicleDetail } from '../../src/services/transit/source';
-import { LiveBadge } from '../../src/components/LiveBadge';
+import { LiveBadge } from '../../src/components/transit/LiveBadge';
 import { BusMarker, StopMarker } from '../../src/components/map/markers';
+import { TRANSIT_MAP_STYLE } from '../../src/components/map/mapStyle';
 import { RouteLine } from '../../src/components/map/RouteLine';
 import { MapZoomControls } from '../../src/components/map/MapZoomControls';
-import { headingLabel } from '../../src/lib/geo';
+import { formatEtaCountdown, formatSpeed, headingLabel } from '../../src/lib/geo';
 import { DataSourceBadge } from '../../src/components/ui/DataSourceBadge';
 import { SkeletonRow } from '../../src/components/ui/Skeleton';
+import { useSafeTop } from '../../src/components/ui/Screen';
 import { useTheme } from '../../src/theme/ThemeProvider';
 import { useHaptics } from '../../src/hooks/use-haptics';
-import { BottomSheet } from '../../src/components/BottomSheet';
+import { useSettingsStore } from '../../src/store/settings';
+import { useRemindersStore } from '../../src/store/reminders';
+import { cancelArrivalReminder, scheduleArrivalReminder } from '../../src/services/notifications';
+import { BottomSheet } from '../../src/components/ui/BottomSheet';
 
 /**
  * Bus tracking detail fed by the real pipeline: service identity, actual GPS
@@ -30,11 +34,15 @@ import { BottomSheet } from '../../src/components/BottomSheet';
 export default function BusDetailScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
+  const topPad = useSafeTop(10);
   const mapRef = useRef<MapView>(null);
   const haptics = useHaptics();
   const { vehicleId } = useLocalSearchParams<{ vehicleId: string }>();
   const source = useMemo(() => getTransitSource(), []);
+  const pollIntervalSec = useSettingsStore((s) => s.pollIntervalSec);
+  const distanceUnit = useSettingsStore((s) => s.distanceUnit);
+  const mapType = useSettingsStore((s) => s.mapType);
+  const reminders = useRemindersStore((s) => s.reminders);
 
   const [detail, setDetail] = useState<VehicleDetail | null>(null);
   const [gone, setGone] = useState(false);
@@ -62,7 +70,7 @@ export default function BusDetailScreen() {
     }
     loadRef.current = load;
     void load();
-    const pollTimer = setInterval(load, 12000);
+    const pollTimer = setInterval(load, pollIntervalSec * 1000);
     const ageTimer = setInterval(() => {
       setAgeSeconds(updatedAtRef.current > 0 ? Date.now() / 1000 - updatedAtRef.current : null);
     }, 1000);
@@ -71,7 +79,7 @@ export default function BusDetailScreen() {
       clearInterval(pollTimer);
       clearInterval(ageTimer);
     };
-  }, [source, vehicleId]);
+  }, [source, vehicleId, pollIntervalSec]);
 
   /** Frame the whole trip corridor when the shape is known. */
   const mapRegion = useMemo(() => {
@@ -96,7 +104,7 @@ export default function BusDetailScreen() {
 
   if (detail === null) {
     return (
-      <View style={[styles.fill, styles.centered, { backgroundColor: theme.colors.background, paddingTop: insets.top + 24 }]}>
+      <View style={[styles.fill, styles.centered, { backgroundColor: theme.colors.background, paddingTop: topPad + 16 }]}>
         {gone ? (
           <>
             <Text style={[theme.typography.heading, { color: theme.colors.text }]}>Bus not in the live feed</Text>
@@ -118,7 +126,32 @@ export default function BusDetailScreen() {
     );
   }
 
-  const routeColor = detail.route?.color ?? '#3FC98F';
+  const routeColor = detail.route?.color ?? '#209E6B';
+  const allStops = detail.stops && detail.stops.length > 0 ? detail.stops : detail.nextStops;
+  const originStop = detail.originStop ?? allStops[0] ?? null;
+  const destinationStop =
+    detail.destinationStop ?? (allStops.length > 0 ? allStops[allStops.length - 1] : null);
+  const directionStr = headingLabel(detail.vehicle.bearing);
+  const firstAheadIdx = allStops.findIndex((s) => !s.passed);
+
+  // Build map pins: always include origin, destination, and up to 10 evenly sampled middle stops.
+  const mapStops = (() => {
+    const withCoords = allStops.filter(
+      (s) => s.latitude !== undefined && s.longitude !== undefined,
+    );
+    if (withCoords.length <= 12) return withCoords;
+    const first = withCoords[0];
+    const last = withCoords[withCoords.length - 1];
+    const picked: NextStop[] = first ? [first] : [];
+    const inner = withCoords.slice(1, -1);
+    const step = Math.max(1, Math.ceil(inner.length / 10));
+    for (let i = 0; i < inner.length; i += step) {
+      const stop = inner[i];
+      if (stop) picked.push(stop);
+    }
+    if (last) picked.push(last);
+    return picked;
+  })();
 
   return (
     <View style={styles.fill}>
@@ -126,26 +159,45 @@ export default function BusDetailScreen() {
         ref={mapRef}
         style={styles.fill}
         initialRegion={mapRegion ?? undefined}
+        mapType={mapType}
+        customMapStyle={mapType === 'standard' ? TRANSIT_MAP_STYLE : undefined}
         showsUserLocation={false}
         showsCompass={false}
         toolbarEnabled={false}
       >
         <RouteLine shape={detail.shape ?? []} color={routeColor} />
-        {detail.nextStops
-          .filter((s) => s.latitude !== undefined)
-          .slice(0, 6)
-          .map((s) => (
+        {mapStops.map((s, idx) => {
+          const role =
+            s.isOrigin || (idx === 0 && mapStops.length > 1)
+              ? 'origin'
+              : s.isDestination || (idx === mapStops.length - 1 && mapStops.length > 1)
+                ? 'destination'
+                : 'middle';
+          return (
             <StopMarker
-              key={s.stopId}
+              key={`${s.stopId}-${s.stopSequence}-${idx}`}
+              role={role}
+              passed={Boolean(s.passed)}
               stop={{ id: s.stopId, name: s.name ?? '', latitude: s.latitude!, longitude: s.longitude! }}
+              onPress={() => {
+                haptics.tap();
+                router.push(`/stop/${s.stopId}`);
+              }}
             />
-          ))}
-        <BusMarker vehicle={detail.vehicle} color={routeColor} onPress={() => undefined} />
+          );
+        })}
+        <BusMarker
+          vehicle={detail.vehicle}
+          color={routeColor}
+          routeCode={detail.route?.shortName}
+          alwaysTrack
+          onPress={() => undefined}
+        />
       </MapView>
 
       <MapZoomControls mapRef={mapRef} topOffset={120} />
 
-      <Animated.View entering={FadeInDown.duration(320)} style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
+      <Animated.View entering={FadeInDown.duration(320)} style={[styles.topBar, { paddingTop: topPad }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Back"
@@ -171,27 +223,90 @@ export default function BusDetailScreen() {
         <DataSourceBadge ageSeconds={ageSeconds} fresh={detail.vehicle.state !== 'stale'} />
       </View>
 
-      <BottomSheet snapPoints={[0.42, 0.8]} initialSnap={0}>
+      <BottomSheet snapPoints={[0.45, 0.86]} initialSnap={0}>
         {() => (
         <View style={styles.panelInner}>
         <View style={styles.headerRow}>
           <View style={[styles.routeBadge, { backgroundColor: routeColor }]}>
             <Text style={styles.routeBadgeText}>{detail.route?.shortName ?? '—'}</Text>
           </View>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={[theme.typography.heading, { color: theme.colors.text }]} numberOfLines={1}>
               {detail.vehicle.label}
             </Text>
             <Text style={[theme.typography.label, { color: theme.colors.textMuted }]} numberOfLines={1}>
               {detail.route?.longName ?? detail.trip?.headsign ?? 'Route details unavailable'}
             </Text>
-            <Text style={[theme.typography.micro, { color: theme.colors.mint }]}>
-              Heading {headingLabel(detail.vehicle.bearing)}
-              {detail.vehicle.speed !== undefined && detail.vehicle.speed > 1.4 ? ` · ${Math.round(detail.vehicle.speed * 3.6)} km/h` : ''}
+            <Text style={[theme.typography.micro, { color: theme.colors.mint }]} numberOfLines={1}>
+              Moving {directionStr}
+              {destinationStop?.name || detail.trip?.headsign
+                ? ` toward ${destinationStop?.name ?? detail.trip?.headsign}`
+                : ''}
+              {detail.vehicle.speed !== undefined && detail.vehicle.speed > 1.4
+                ? ` · ${formatSpeed(detail.vehicle.speed, distanceUnit)}`
+                : ''}
             </Text>
           </View>
           <LiveBadge state={detail.vehicle.state} />
         </View>
+
+        {/* Current live location + corridor direction banner */}
+        <View
+          style={[
+            styles.locationBanner,
+            { backgroundColor: theme.colors.mintSoft, borderColor: theme.colors.border },
+          ]}
+        >
+          <View style={[styles.locIcon, { backgroundColor: routeColor }]}>
+            <Ionicons name="navigate" size={14} color="#FFFFFF" />
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>
+              CURRENT BUS LOCATION
+            </Text>
+            <Text style={[theme.typography.label, { color: theme.colors.text }]} numberOfLines={1}>
+              {detail.currentLocationName ??
+                (originStop?.name && destinationStop?.name
+                  ? `On corridor ${originStop.name} → ${destinationStop.name}`
+                  : `GPS ${detail.vehicle.latitude.toFixed(4)}, ${detail.vehicle.longitude.toFixed(4)}`)}
+            </Text>
+          </View>
+          <View style={styles.dirPill}>
+            <Ionicons name="compass-outline" size={13} color={theme.colors.mint} />
+            <Text style={[theme.typography.micro, { color: theme.colors.mint, fontWeight: '700' }]}>
+              {directionStr}
+            </Text>
+          </View>
+        </View>
+
+        {/* Origin → Destination visual corridor */}
+        {originStop || destinationStop ? (
+          <View style={[styles.endpointsBar, { backgroundColor: theme.colors.surfaceElevated, borderColor: theme.colors.border }]}>
+            <View style={styles.endpointItem}>
+              <View style={[styles.endpointDot, { backgroundColor: '#13885A' }]}>
+                <Ionicons name="play" size={9} color="#FFFFFF" />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>START</Text>
+                <Text style={[theme.typography.label, { color: theme.colors.text }]} numberOfLines={1}>
+                  {originStop?.name ?? 'Origin'}
+                </Text>
+              </View>
+            </View>
+            <Ionicons name="arrow-forward" size={16} color={theme.colors.textMuted} />
+            <View style={[styles.endpointItem, { justifyContent: 'flex-end' }]}>
+              <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-end' }}>
+                <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>DESTINATION</Text>
+                <Text style={[theme.typography.label, { color: theme.colors.text }]} numberOfLines={1}>
+                  {destinationStop?.name ?? detail.trip?.headsign ?? 'Destination'}
+                </Text>
+              </View>
+              <View style={[styles.endpointDot, { backgroundColor: '#E04F5F' }]}>
+                <Ionicons name="flag" size={10} color="#FFFFFF" />
+              </View>
+            </View>
+          </View>
+        ) : null}
 
         <View style={styles.progressBlock}>
           <View style={[styles.progressTrack, { backgroundColor: theme.colors.surfacePressed }]}>
@@ -209,7 +324,7 @@ export default function BusDetailScreen() {
           </View>
           <View style={styles.progressLabels}>
             <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]} numberOfLines={1}>
-              {detail.trip?.headsign ?? detail.vehicle.routeId}
+              {originStop?.name ?? 'Origin'} → {destinationStop?.name ?? detail.trip?.headsign ?? detail.vehicle.routeId}
             </Text>
             <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>
               {detail.progress !== null ? `${Math.round(detail.progress * 100)}% of route` : 'route position unknown'}
@@ -219,42 +334,145 @@ export default function BusDetailScreen() {
 
         <View style={[styles.metaRow, { borderTopColor: theme.colors.border }]}>
           <Meta label="Service" value={detail.trip?.serviceNumber ?? '—'} theme={theme} />
-          <Meta label="Towards" value={detail.trip?.headsign ?? '—'} theme={theme} />
+          <Meta label="Towards" value={destinationStop?.name ?? detail.trip?.headsign ?? '—'} theme={theme} />
           <Meta
             label="Speed"
-            value={detail.vehicle.speed !== undefined ? `${Math.round(detail.vehicle.speed * 3.6)} km/h` : '—'}
+            value={formatSpeed(detail.vehicle.speed, distanceUnit) ?? '—'}
             theme={theme}
           />
         </View>
 
-        <Text style={[theme.typography.micro, styles.nextTitle, { color: theme.colors.textMuted }]}>NEXT STOPS</Text>
+        <Text style={[theme.typography.micro, styles.nextTitle, { color: theme.colors.textMuted }]}>
+          {allStops.length > 0 ? `ROUTE STOPS (${allStops.length})` : 'NEXT STOPS'}
+        </Text>
         <View style={styles.nextStops}>
-          {detail.nextStops.length === 0 ? (
+          {allStops.length === 0 ? (
             <Text style={[theme.typography.body, { color: theme.colors.textMuted }]}>
-              No upcoming stop schedules available for this service right now.
+              No stop schedules available for this service right now.
             </Text>
           ) : (
-            detail.nextStops.map((s, i) => (
-              <Pressable
-                key={`${s.stopId}-${s.stopSequence}`}
-                onPress={() => {
-                  haptics.tap();
-                  router.push(`/stop/${s.stopId}`);
-                }}
-                style={[styles.nextRow, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border }]}
-              >
-                <Ionicons name="ellipse" size={8} color={theme.colors.mint} />
-                <View style={{ flex: 1 }}>
-                  <Text style={[theme.typography.body, { color: theme.colors.text }]} numberOfLines={1}>
-                    {s.name ?? s.stopId}
-                  </Text>
-                  <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>
-                    {formatClock(s.scheduledTime)} · schedule
-                  </Text>
-                </View>
-                <EtaText next={s} theme={theme} />
-              </Pressable>
-            ))
+            allStops.map((s, i) => {
+              const isOrigin = Boolean(s.isOrigin || i === 0);
+              const isDestination = Boolean(s.isDestination || i === allStops.length - 1);
+              const isPassed = Boolean(s.passed);
+              const etaEpoch = s.predictedTime ?? s.estimateTime ?? s.scheduledTime ?? null;
+              const remKey = `bus-${vehicleId}-${s.stopId}-${s.stopSequence}`;
+              const hasReminder = reminders.some((r) => r.key === remKey);
+              const showBusIndicatorBefore = firstAheadIdx === i && i > 0;
+              return (
+                <React.Fragment key={`row-${s.stopId}-${s.stopSequence}-${i}`}>
+                  {showBusIndicatorBefore ? (
+                    <View
+                      style={[
+                        styles.busHerePill,
+                        { backgroundColor: theme.colors.mintSoft, borderColor: theme.colors.mint },
+                      ]}
+                    >
+                      <Ionicons name="bus" size={13} color={theme.colors.mint} />
+                      <Text style={[theme.typography.micro, { color: theme.colors.mint, fontWeight: '700' }]} numberOfLines={1}>
+                        Bus is here · Moving {directionStr}
+                        {detail.vehicle.speed && detail.vehicle.speed > 1.4
+                          ? ` (${formatSpeed(detail.vehicle.speed, distanceUnit)})`
+                          : ''}
+                      </Text>
+                    </View>
+                  ) : null}
+                  <Pressable
+                    onPress={() => {
+                      haptics.tap();
+                      router.push(`/stop/${s.stopId}`);
+                    }}
+                    style={[
+                      styles.nextRow,
+                      i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border },
+                      isPassed && { opacity: 0.65 },
+                    ]}
+                  >
+                    <View style={styles.timelineCol}>
+                      {isOrigin ? (
+                        <View style={[styles.roleIcon, { backgroundColor: '#13885A' }]}>
+                          <Ionicons name="play" size={9} color="#FFFFFF" />
+                        </View>
+                      ) : isDestination ? (
+                        <View style={[styles.roleIcon, { backgroundColor: '#E04F5F' }]}>
+                          <Ionicons name="flag" size={10} color="#FFFFFF" />
+                        </View>
+                      ) : (
+                        <Ionicons
+                          name={isPassed ? 'checkmark-circle' : 'ellipse'}
+                          size={isPassed ? 14 : 9}
+                          color={isPassed ? theme.colors.textMuted : theme.colors.mint}
+                        />
+                      )}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Text
+                          style={[
+                            theme.typography.body,
+                            { color: theme.colors.text, flexShrink: 1 },
+                            (isOrigin || isDestination) && { fontWeight: '700' },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {s.name ?? s.stopId}
+                        </Text>
+                        {isOrigin ? (
+                          <Text style={[theme.typography.micro, { color: '#13885A', fontWeight: '700' }]}>START</Text>
+                        ) : isDestination ? (
+                          <Text style={[theme.typography.micro, { color: '#E04F5F', fontWeight: '700' }]}>END</Text>
+                        ) : null}
+                      </View>
+                      <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>
+                        {formatClock(s.scheduledTime)} · {isPassed ? 'passed' : 'schedule'}
+                      </Text>
+                    </View>
+                    {!isPassed ? (
+                      <EtaText next={s} theme={theme} />
+                    ) : (
+                      <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>Passed</Text>
+                    )}
+                    {!isPassed && etaEpoch ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={hasReminder ? 'Cancel arrival reminder' : 'Notify me before arrival'}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          if (hasReminder) {
+                            haptics.tap();
+                            void cancelArrivalReminder(remKey);
+                          } else {
+                            haptics.success();
+                            void scheduleArrivalReminder({
+                              key: remKey,
+                              routeLabel: `Bus ${detail.route?.shortName ?? detail.vehicle.label}`,
+                              stopName: s.name ?? s.stopId,
+                              etaEpoch,
+                              targetUrl: `/bus/${vehicleId}`,
+                            });
+                          }
+                        }}
+                        hitSlop={8}
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 10,
+                          backgroundColor: hasReminder ? theme.colors.mintSoft : theme.colors.surfaceElevated,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Ionicons
+                          name={hasReminder ? 'notifications' : 'notifications-outline'}
+                          size={15}
+                          color={hasReminder ? theme.colors.mint : theme.colors.textMuted}
+                        />
+                      </Pressable>
+                    ) : null}
+                  </Pressable>
+                </React.Fragment>
+              );
+            })
           )}
         </View>
       </View>
@@ -297,10 +515,10 @@ function EtaText({
           { color: isPrediction ? theme.colors.mint : theme.colors.textSecondary },
         ]}
       >
-        {formatClock(epoch)}
+        ETA {formatClock(epoch)}
       </Text>
       <Text style={[theme.typography.micro, { color: isPrediction ? theme.colors.mint : theme.colors.textMuted }]}>
-        {delayLabel ?? (isPrediction ? 'live prediction' : 'estimate')}
+        ETA {formatEtaCountdown(epoch)} · {delayLabel ?? (isPrediction ? 'live prediction' : 'estimate')}
       </Text>
     </View>
   );
@@ -364,4 +582,63 @@ const styles = StyleSheet.create({
   nextTitle: { letterSpacing: 1.1, marginTop: 2 },
   nextStops: { paddingBottom: 4 },
   nextRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 9 },
+  locationBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  locIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dirPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  endpointsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  endpointItem: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 },
+  endpointDot: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  busHerePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginVertical: 4,
+  },
+  timelineCol: { width: 22, alignItems: 'center', justifyContent: 'center' },
+  roleIcon: {
+    width: 20,
+    height: 20,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

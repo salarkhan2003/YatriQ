@@ -10,6 +10,8 @@ coverage/
 htmlcov/
 .pytest_cache/
 .ruff_cache/
+pytest-cache-files-*/
+pytest-of-*/
 *.tsbuildinfo
 
 # Environment (commit examples only)
@@ -25,6 +27,7 @@ __pycache__/
 # Local data and tool caches
 var/
 .uv-cache/
+.uv-cache2/
 .npm-cache/
 # Host-only Vite verification helper (not part of the application)
 apps/web/vite.verify.config.mjs

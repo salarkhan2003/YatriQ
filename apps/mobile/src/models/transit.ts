@@ -15,6 +15,8 @@ export interface TransitRoute {
   color?: string;
 }
 
+export type StopCategory = 'bus_stand' | 'railway' | 'airport' | 'stop';
+
 export interface TransitStop {
   id: string;
   name: string;
@@ -23,6 +25,8 @@ export interface TransitStop {
   longitude: number;
   /** Walking distance in metres when the API computed it (nearby queries). */
   distanceM?: number;
+  /** Classification derived strictly from the real stop name. */
+  category?: StopCategory;
 }
 
 export type VehicleState = 'live' | 'delayed' | 'stale';
@@ -79,6 +83,9 @@ export interface NextStop {
   delaySeconds?: number | null;
   estimateTime?: number | null;
   source: 'scheduled' | 'predicted' | 'estimate';
+  passed?: boolean;
+  isOrigin?: boolean;
+  isDestination?: boolean;
 }
 
 export interface Journey {

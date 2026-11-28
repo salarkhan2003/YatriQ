@@ -4,32 +4,36 @@ import MapView from 'react-native-maps';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Vehicle } from '../../src/models/transit';
 import type { RouteDetail } from '../../src/services/transit/source';
 import { getTransitSource } from '../../src/services/transit/source';
 import { useFavoritesStore } from '../../src/store/favorites';
 import { useHaptics } from '../../src/hooks/use-haptics';
-import { LiveBadge } from '../../src/components/LiveBadge';
+import { LiveBadge } from '../../src/components/transit/LiveBadge';
 import { BusMarker, StopMarker } from '../../src/components/map/markers';
+import { TRANSIT_MAP_STYLE } from '../../src/components/map/mapStyle';
 import { RouteLine } from '../../src/components/map/RouteLine';
 import { MapZoomControls } from '../../src/components/map/MapZoomControls';
 import { DataSourceBadge } from '../../src/components/ui/DataSourceBadge';
 import { SkeletonRow } from '../../src/components/ui/Skeleton';
 import { EmptyState } from '../../src/components/ui/EmptyState';
+import { useSafeTop } from '../../src/components/ui/Screen';
 import { useTheme } from '../../src/theme/ThemeProvider';
+import { useSettingsStore } from '../../src/store/settings';
 import { palette } from '../../src/theme/tokens';
 
 /** Route details: real route geometry, real stops, vehicles currently on it. */
 export default function RouteDetailScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
+  const topPad = useSafeTop(10);
   const mapRef = useRef<MapView>(null);
   const haptics = useHaptics();
   const { routeId } = useLocalSearchParams<{ routeId: string }>();
   const source = useMemo(() => getTransitSource(), []);
+  const pollIntervalSec = useSettingsStore((s) => s.pollIntervalSec);
+  const mapType = useSettingsStore((s) => s.mapType);
 
   const [detail, setDetail] = useState<RouteDetail | null>(null);
   const [error, setError] = useState<Error | null>(null);
@@ -53,12 +57,12 @@ export default function RouteDetailScreen() {
       }
     }
     void load();
-    const timer = setInterval(load, 12000);
+    const timer = setInterval(load, pollIntervalSec * 1000);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [source, routeId]);
+  }, [source, routeId, pollIntervalSec]);
 
   /** Frame the whole corridor: prefer the road shape, fall back to stops. */
   const region = useMemo(() => {
@@ -103,6 +107,8 @@ export default function RouteDetailScreen() {
       <MapView
         ref={mapRef}
         style={styles.fill}
+        mapType={mapType}
+        customMapStyle={mapType === 'standard' ? TRANSIT_MAP_STYLE : undefined}
         initialRegion={
           region ?? {
             latitude: detail?.stops[0]?.latitude || 16.5062,
@@ -116,17 +122,17 @@ export default function RouteDetailScreen() {
         toolbarEnabled={false}
       >
         <RouteLine shape={detail?.shape ?? []} color={routeColor} />
-        {detail?.stops.map((s) => (
-          <StopMarker key={s.id} stop={s} onPress={() => router.push(`/stop/${s.id}`)} />
+        {detail?.stops.map((s, idx) => (
+          <StopMarker key={`route-stop-${s.id}-${s.sequence}-${idx}`} stop={s} onPress={() => router.push(`/stop/${s.id}`)} />
         ))}
-        {detail?.vehicles.map((v) => (
-          <BusMarker key={v.id} vehicle={v} color={routeColor} onPress={() => openVehicle(v)} />
+        {detail?.vehicles.map((v, idx) => (
+          <BusMarker key={`route-bus-${v.id}-${idx}`} vehicle={v} color={routeColor} onPress={() => openVehicle(v)} />
         ))}
       </MapView>
 
       <MapZoomControls mapRef={mapRef} topOffset={120} />
 
-      <Animated.View entering={FadeInDown.duration(320)} style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
+      <Animated.View entering={FadeInDown.duration(320)} style={[styles.topBar, { paddingTop: topPad }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Back"
@@ -198,8 +204,8 @@ export default function RouteDetailScreen() {
               message="Positions appear the moment the live feed reports a bus on this corridor."
             />
           ) : (
-            detail.vehicles.map((v) => (
-              <Pressable key={v.id} onPress={() => openVehicle(v)} style={({ pressed }) => [styles.vehicleRow, pressed && { opacity: 0.75 }]}>
+            detail.vehicles.map((v, idx) => (
+              <Pressable key={`veh-${v.id}-${idx}`} onPress={() => openVehicle(v)} style={({ pressed }) => [styles.vehicleRow, pressed && { opacity: 0.75 }]}>
                 <View style={[styles.vehicleIcon, { backgroundColor: theme.colors.mintSoft }]}>
                   <Ionicons name="bus" size={17} color={theme.colors.mint} />
                 </View>
@@ -225,7 +231,7 @@ export default function RouteDetailScreen() {
             <SkeletonRow />
           ) : (
             detail.stops.map((s, i, all) => (
-              <Pressable key={`${s.id}-${s.sequence}`} onPress={() => router.push(`/stop/${s.id}`)} style={({ pressed }) => [styles.stopRow, pressed && { opacity: 0.7 }]}>
+              <Pressable key={`row-${s.id}-${s.sequence}-${i}`} onPress={() => router.push(`/stop/${s.id}`)} style={({ pressed }) => [styles.stopRow, pressed && { opacity: 0.7 }]}>
                 <View style={styles.stopLine}>
                   <View style={[styles.stopDot, { borderColor: routeColor }]} />
                   {i < all.length - 1 && <View style={[styles.stopConnect, { backgroundColor: theme.colors.border }]} />}

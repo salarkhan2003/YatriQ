@@ -235,6 +235,53 @@ def test_parse_vehicle_positions_rejects_malformed() -> None:
         json.loads("{not json")
 
 
+def test_parse_vehicle_positions_deduplicates_physical_plate_keeping_newest() -> None:
+    payload = {
+        "header": {"timestamp": "1795846200"},
+        "entity": [
+            {
+                "id": "28112026_H015_1_MARKAPURAM",
+                "vehicle": {
+                    "trip": {
+                        "tripId": "H015_1_MARKAPURAM",
+                        "startDate": "20261128",
+                        "routeId": "r1",
+                    },
+                    "position": {"latitude": 16.1, "longitude": 80.1},
+                    "timestamp": "1795846100",
+                    "vehicle": {
+                        "id": "28112026_H015_1_MARKAPURAM",
+                        "label": "AP40Z0855",
+                        "licensePlate": "AP40Z0855",
+                    },
+                },
+            },
+            {
+                "id": "28112026_H015_2_MARKAPURAM",
+                "vehicle": {
+                    "trip": {
+                        "tripId": "H015_2_MARKAPURAM",
+                        "startDate": "20261128",
+                        "routeId": "r1",
+                    },
+                    "position": {"latitude": 16.2, "longitude": 80.2},
+                    "timestamp": "1795846180",
+                    "vehicle": {
+                        "id": "28112026_H015_2_MARKAPURAM",
+                        "label": "AP40Z0855",
+                        "licensePlate": "AP40Z0855",
+                    },
+                },
+            },
+        ],
+    }
+    _, vehicles = parse_vehicle_positions(payload)
+    assert len(vehicles) == 1
+    assert vehicles[0].vehicle_id == "28112026_H015_2_MARKAPURAM"
+    assert vehicles[0].timestamp == 1795846180
+    assert abs(vehicles[0].latitude - 16.2) < 1e-9
+
+
 def _tu_payload() -> dict:
     return {
         "header": {"timestamp": "1795846196"},

@@ -27,7 +27,7 @@ export const config = {
   apiBaseUrl: env('API_BASE_URL') ?? 'http://127.0.0.1:8000',
   /** Extra origins probed when the primary fails (emulator/USB/LAN topologies). */
   apiFallbackUrls: fallbackUrls(),
-  httpTimeoutMs: Number(env('HTTP_TIMEOUT_MS') ?? 8000),
+  httpTimeoutMs: Number(env('HTTP_TIMEOUT_MS') ?? 15000),
   /** Home/bus map polling interval; the API caches upstream politely. */
   pollIntervalMs: Number(env('POLL_INTERVAL_MS') ?? 12000),
   staleAfterSeconds: 90,

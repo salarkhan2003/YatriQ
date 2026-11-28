@@ -109,8 +109,7 @@ def parse_vehicle_positions(payload: dict[str, Any]) -> tuple[int | None, list[R
     if entities is None or not isinstance(entities, list):
         raise ValueError("vehicle_positions payload missing entity list")
 
-    vehicles: list[RealtimeVehicle] = []
-    seen_ids: set[str] = set()
+    by_physical: dict[str, tuple[tuple[int, int, str], RealtimeVehicle]] = {}
     for entity in entities:
         if not isinstance(entity, dict):
             continue
@@ -130,26 +129,40 @@ def parse_vehicle_positions(payload: dict[str, Any]) -> tuple[int | None, list[R
             or not (-180 <= lon <= 180)
         ):
             continue
-        if vehicle_id in seen_ids:
-            continue  # duplicate: keep the first occurrence of the full dataset
-        seen_ids.add(vehicle_id)
 
-        vehicles.append(
+        label = descriptor.get("label") or None
+        license_plate = descriptor.get("licensePlate") or None
+        trip_id = trip.get("tripId") or None
+        start_date = trip.get("startDate") or None
+        ts = _epoch(vehicle.get("timestamp")) or 0
+
+        # Physical buses in the APSRTC feed can appear under multiple trip-scoped
+        # entity IDs (e.g. an older trip and a newly started trip for the same
+        # registration plate). Collapse by physical vehicle keeping the newest fix.
+        phys_raw = license_plate or label or str(vehicle_id)
+        physical_key = str(phys_raw).strip().upper()
+        rank = (ts, 1 if trip_id else 0, str(start_date or ""))
+        existing = by_physical.get(physical_key)
+        if existing is not None and existing[0] >= rank:
+            continue
+
+        by_physical[physical_key] = (
+            rank,
             RealtimeVehicle(
                 vehicle_id=str(vehicle_id),
-                trip_id=(trip.get("tripId") or None),
+                trip_id=trip_id,
                 route_id=(trip.get("routeId") or None),
-                start_date=(trip.get("startDate") or None),
-                label=descriptor.get("label") or None,
-                license_plate=descriptor.get("licensePlate") or None,
+                start_date=start_date,
+                label=label,
+                license_plate=license_plate,
                 latitude=lat,
                 longitude=lon,
                 bearing=_float(position.get("bearing")),
                 speed=_float(position.get("speed")),
-                timestamp=_epoch(vehicle.get("timestamp")) or 0,
-            )
+                timestamp=ts,
+            ),
         )
-    return _epoch(header.get("timestamp")), vehicles
+    return _epoch(header.get("timestamp")), [item[1] for item in by_physical.values()]
 
 
 def parse_trip_updates(payload: dict[str, Any]) -> tuple[int | None, dict[str, RealtimeTripUpdate]]:

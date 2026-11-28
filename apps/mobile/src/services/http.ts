@@ -1,4 +1,7 @@
 import { config } from './config';
+import { useSettingsStore } from '../store/settings';
+
+const PROBE_TIMEOUT_MS = 2800;
 
 export class HttpError extends Error {
   readonly status: number;
@@ -17,20 +20,22 @@ export class NetworkError extends Error {
   }
 }
 
-/**
- * Candidate API origins, probed in order until one answers; the winner is
- * remembered for subsequent requests. This lets one build work across dev
- * topologies without rebuilding:
- *  - Android emulator: `http://10.0.2.2:8000` maps to the host's loopback
- *  - USB device: `adb reverse tcp:8000 tcp:8000` + `http://127.0.0.1:8000`
- *  - Wi-Fi device: the PC's LAN IP (add via EXPO_PUBLIC_API_FALLBACK_URLS)
- */
-const candidates = [...new Set([config.apiBaseUrl, ...config.apiFallbackUrls])];
-let activeIndex = 0;
+let cachedOrigin: string | null = null;
+
+/** Ordered list of candidate API origins, with any user override first. */
+export function candidateBaseUrls(): string[] {
+  const override = useSettingsStore.getState().apiBaseUrlOverride;
+  return [...new Set([override, config.apiBaseUrl, ...config.apiFallbackUrls].filter((u): u is string => Boolean(u && u.trim())))];
+}
 
 /** Origin the last successful request used (null until the first success). */
 export function activeBaseUrl(): string | null {
-  return candidates[activeIndex] ?? null;
+  return cachedOrigin ?? candidateBaseUrls()[0] ?? null;
+}
+
+/** Clear cached active host after changing custom server settings. */
+export function resetActiveBaseUrl(): void {
+  cachedOrigin = null;
 }
 
 function absoluteUrl(base: string, path: string): string {
@@ -60,22 +65,36 @@ async function fetchJsonOnce<T>(url: string, init: RequestInit | undefined, time
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  // HTTP errors (4xx/5xx) are real answers — do not rotate hosts for them.
+  const origins = candidateBaseUrls();
+  if (origins.length === 0) {
+    throw new NetworkError('No API base URL configured');
+  }
+
+  // Try the remembered healthy host first with the full request timeout.
+  const preferred = cachedOrigin && origins.includes(cachedOrigin) ? cachedOrigin : origins[0]!;
   try {
-    return await fetchJsonOnce<T>(absoluteUrl(candidates[activeIndex]!, path), init, config.httpTimeoutMs);
+    const res = await fetchJsonOnce<T>(
+      absoluteUrl(preferred, path),
+      init,
+      cachedOrigin ? config.httpTimeoutMs : PROBE_TIMEOUT_MS,
+    );
+    cachedOrigin = preferred;
+    return res;
   } catch (error) {
     if (error instanceof HttpError) throw error;
   }
-  for (let i = 0; i < candidates.length; i += 1) {
-    const next = (activeIndex + 1 + i) % candidates.length;
+
+  // Probe remaining hosts with a short timeout so unreachable subnets fail fast.
+  const others = origins.filter((o) => o !== preferred);
+  for (let i = 0; i < others.length; i += 1) {
+    const host = others[i]!;
     try {
-      const result = await fetchJsonOnce<T>(absoluteUrl(candidates[next]!, path), init, config.httpTimeoutMs);
-      activeIndex = next;
+      const result = await fetchJsonOnce<T>(absoluteUrl(host, path), init, PROBE_TIMEOUT_MS);
+      cachedOrigin = host;
       return result;
     } catch (error) {
       if (error instanceof HttpError) throw error;
-      // last candidate failed: fall through and rethrow below
-      if (i === candidates.length - 1) throw error;
+      if (i === others.length - 1) throw error;
     }
   }
   throw new NetworkError('Network request failed');

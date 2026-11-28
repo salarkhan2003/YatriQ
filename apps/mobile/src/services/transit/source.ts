@@ -6,7 +6,8 @@
  * There is no synthetic fallback: when the feed is unreachable the UI says
  * so instead of inventing data.
  */
-import type { Arrival, NextStop, StopArrivals, TransitRoute, TransitStop, Vehicle } from '../../models/transit';
+import type { Arrival, NextStop, StopArrivals, StopCategory, TransitRoute, TransitStop, Vehicle } from '../../models/transit';
+import { deduplicateVehicles } from '../../lib/vehicles';
 import { config } from '../config';
 // API origin selection lives in services/http (candidate probing); all URLs
 // passed to request() are path-only so the winning base is applied there.
@@ -24,6 +25,7 @@ export interface JourneyOption {
   /** Scheduled arrival at the destination, epoch seconds. */
   arrTime: number;
   status: 'live' | 'scheduled' | 'completed';
+  serviceDay?: 'today' | 'tomorrow';
   /** Live prediction at the destination (epoch seconds) when known. */
   etaAtDest: number | null;
   delaySeconds: number | null;
@@ -65,7 +67,11 @@ export interface VehicleDetail {
   vehicle: Vehicle;
   trip: { tripId: string; headsign?: string; serviceNumber?: string; startDate?: string } | null;
   route: TransitRoute | null;
+  stops?: NextStop[];
   nextStops: NextStop[];
+  originStop?: NextStop | null;
+  destinationStop?: NextStop | null;
+  currentLocationName?: string | null;
   progress: number | null;
   /** Road geometry [[lat, lon], ...] when the trip's shape is known. */
   shape?: [number, number][] | null;
@@ -143,6 +149,7 @@ function mapRoute(raw: Record<string, unknown>): TransitRoute {
 }
 
 function mapStop(raw: Record<string, unknown>): TransitStop {
+  const cat = raw.category ? String(raw.category) : undefined;
   return {
     id: String(raw.id ?? raw.stop_id ?? ''),
     name: String(raw.name ?? ''),
@@ -155,8 +162,14 @@ function mapStop(raw: Record<string, unknown>): TransitStop {
         : raw.distance_m !== undefined && raw.distance_m !== null
           ? Number(raw.distance_m)
           : undefined,
+    category:
+      cat === 'bus_stand' || cat === 'railway' || cat === 'airport' || cat === 'stop'
+        ? (cat as StopCategory)
+        : undefined,
   };
 }
+
+export { deduplicateVehicles };
 
 function mapVehicle(raw: Record<string, unknown>): Vehicle {
   const updatedAt = Number(raw.updatedAt ?? raw.timestamp ?? 0);
@@ -205,6 +218,24 @@ function mapArrival(raw: Record<string, unknown>): Arrival {
 /* ------------------------------------------------------------------ */
 /* Live source — Yatriq API over real APSRTC open data                 */
 /* ------------------------------------------------------------------ */
+
+function mapNextStop(s: Record<string, unknown>): NextStop {
+  return {
+    stopId: String(s.stopId ?? ''),
+    name: s.name ? String(s.name) : undefined,
+    latitude: s.latitude !== undefined && s.latitude !== null ? Number(s.latitude) : undefined,
+    longitude: s.longitude !== undefined && s.longitude !== null ? Number(s.longitude) : undefined,
+    stopSequence: Number(s.stopSequence ?? 0),
+    scheduledTime: s.scheduledTime ? Number(s.scheduledTime) : undefined,
+    predictedTime: s.predictedTime ? Number(s.predictedTime) : null,
+    delaySeconds: s.delaySeconds !== undefined && s.delaySeconds !== null ? Number(s.delaySeconds) : null,
+    estimateTime: s.estimateTime ? Number(s.estimateTime) : null,
+    source: (String(s.source ?? 'scheduled') as NextStop['source']) ?? 'scheduled',
+    passed: typeof s.passed === 'boolean' ? s.passed : undefined,
+    isOrigin: typeof s.isOrigin === 'boolean' ? s.isOrigin : undefined,
+    isDestination: typeof s.isDestination === 'boolean' ? s.isDestination : undefined,
+  };
+}
 
 class LiveTransitSource implements TransitSource {
   readonly id = 'live' as const;
@@ -260,8 +291,8 @@ class LiveTransitSource implements TransitSource {
   }
 
   async listVehicles(): Promise<Vehicle[]> {
-    const data = await this.get<{ vehicles: Record<string, unknown>[] }>(`/api/v1/vehicles?limit=800`);
-    return data.vehicles.map((v) => mapVehicle(v));
+    const data = await this.get<{ vehicles: Record<string, unknown>[] }>(`/api/v1/vehicles?limit=1000`);
+    return deduplicateVehicles(data.vehicles.map((v) => mapVehicle(v)));
   }
 
   async routeVehicles(routeId: string): Promise<Vehicle[]> {
@@ -269,7 +300,7 @@ class LiveTransitSource implements TransitSource {
     const data = await this.get<{ vehicles: Record<string, unknown>[] }>(
       `/api/v1/vehicles?routeId=${encodeURIComponent(routeId)}`,
     );
-    return data.vehicles.map((v) => mapVehicle(v));
+    return deduplicateVehicles(data.vehicles.map((v) => mapVehicle(v)));
   }
 
   async vehicleDetail(vehicleId: string): Promise<VehicleDetail | null> {
@@ -292,18 +323,11 @@ class LiveTransitSource implements TransitSource {
             }
           : null,
         route: routeRaw ? mapRoute(routeRaw) : null,
-        nextStops: ((data.nextStops ?? []) as Record<string, unknown>[]).map((s) => ({
-          stopId: String(s.stopId ?? ''),
-          name: s.name ? String(s.name) : undefined,
-          latitude: s.latitude !== undefined && s.latitude !== null ? Number(s.latitude) : undefined,
-          longitude: s.longitude !== undefined && s.longitude !== null ? Number(s.longitude) : undefined,
-          stopSequence: Number(s.stopSequence ?? 0),
-          scheduledTime: s.scheduledTime ? Number(s.scheduledTime) : undefined,
-          predictedTime: s.predictedTime ? Number(s.predictedTime) : null,
-          delaySeconds: s.delaySeconds !== undefined && s.delaySeconds !== null ? Number(s.delaySeconds) : null,
-          estimateTime: s.estimateTime ? Number(s.estimateTime) : null,
-          source: (String(s.source ?? 'scheduled') as NextStop['source']) ?? 'scheduled',
-        })),
+        stops: ((data.stops ?? []) as Record<string, unknown>[]).map(mapNextStop),
+        nextStops: ((data.nextStops ?? []) as Record<string, unknown>[]).map(mapNextStop),
+        originStop: data.originStop ? mapNextStop(data.originStop as Record<string, unknown>) : null,
+        destinationStop: data.destinationStop ? mapNextStop(data.destinationStop as Record<string, unknown>) : null,
+        currentLocationName: data.currentLocationName ? String(data.currentLocationName) : null,
         progress: data.progress !== undefined && data.progress !== null ? Number(data.progress) : null,
         shape: Array.isArray(data.shape) ? (data.shape as [number, number][]) : null,
         freshness: (data.freshness ?? undefined) as VehicleDetail['freshness'],
@@ -332,7 +356,7 @@ class LiveTransitSource implements TransitSource {
     const q = term.trim();
     if (!q) return { routes: [], stops: [] };
     const data = await this.get<{ routes: Record<string, unknown>[]; stops: Record<string, unknown>[] }>(
-      `/api/v1/search?q=${encodeURIComponent(q)}`,
+      `/api/v1/search?q=${encodeURIComponent(q)}&limit=25`,
     );
     return { routes: data.routes.map(mapRoute), stops: data.stops.map(mapStop) };
   }
@@ -359,6 +383,7 @@ class LiveTransitSource implements TransitSource {
         depTime: Number(o.depTime ?? 0),
         arrTime: Number(o.arrTime ?? 0),
         status: (String(o.status ?? 'scheduled') as JourneyOption['status']) ?? 'scheduled',
+        serviceDay: o.serviceDay === 'tomorrow' ? 'tomorrow' : 'today',
         etaAtDest: o.etaAtDest != null ? Number(o.etaAtDest) : null,
         delaySeconds: o.delaySeconds != null ? Number(o.delaySeconds) : null,
         vehicle: o.vehicle

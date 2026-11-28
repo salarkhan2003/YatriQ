@@ -1,10 +1,20 @@
 import React from 'react';
-import { ScrollView, StyleSheet, View, type ScrollViewProps, type ViewProps } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Platform, ScrollView, StatusBar, StyleSheet, View, type ScrollViewProps, type ViewProps } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '../../theme/ThemeProvider';
 
-/** Themed screen container with safe-area padding baked in. */
+/** Compute reliable safe top inset across Android edge-to-edge and iOS. */
+export function useSafeTop(extra = 16): number {
+  const insets = useSafeAreaInsets();
+  const androidBar = Platform.OS === 'android' ? Math.max(StatusBar.currentHeight ?? 0, 36) : 0;
+  return Math.max(insets.top, androidBar) + extra;
+}
+
+/**
+ * Themed screen container with a protective top SafeAreaView (so scrolled
+ * content never collides with the status bar) plus comfortable header spacing.
+ */
 export function Screen({
   children,
   scroll = false,
@@ -12,29 +22,51 @@ export function Screen({
 }: (ViewProps | ScrollViewProps) & { scroll?: boolean }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  const paddingStyle = {
-    paddingTop: insets.top + theme.spacing.md,
-    paddingBottom: insets.bottom + theme.spacing.md,
-  };
 
   if (scroll) {
     const scrollProps = rest as ScrollViewProps;
     return (
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={[styles.scroll, paddingStyle, scrollProps.contentContainerStyle]}
-        style={[styles.fill, { backgroundColor: theme.colors.background }, scrollProps.style]}
-        {...scrollProps}
+      <SafeAreaView
+        edges={['top']}
+        style={[styles.fill, { backgroundColor: theme.colors.background }]}
       >
-        {children}
-      </ScrollView>
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.scroll,
+            { paddingTop: 14, paddingBottom: insets.bottom + theme.spacing.md },
+            scrollProps.contentContainerStyle,
+          ]}
+          style={[styles.fill, { backgroundColor: theme.colors.background }, scrollProps.style]}
+          {...scrollProps}
+        >
+          {children}
+        </ScrollView>
+      </SafeAreaView>
     );
   }
+
   const viewProps = rest as ViewProps;
   return (
-    <View style={[styles.fill, styles.block, paddingStyle, { backgroundColor: theme.colors.background }, viewProps.style]}>
-      {children}
-    </View>
+    <SafeAreaView
+      edges={['top']}
+      style={[styles.fill, { backgroundColor: theme.colors.background }]}
+    >
+      <View
+        style={[
+          styles.fill,
+          styles.block,
+          {
+            paddingTop: 14,
+            paddingBottom: insets.bottom + theme.spacing.md,
+            backgroundColor: theme.colors.background,
+          },
+          viewProps.style,
+        ]}
+      >
+        {children}
+      </View>
+    </SafeAreaView>
   );
 }
 

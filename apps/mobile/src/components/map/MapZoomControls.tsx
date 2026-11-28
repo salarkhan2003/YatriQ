@@ -6,16 +6,19 @@ import { useTheme } from '../../theme/ThemeProvider';
 
 /**
  * Floating +/− zoom buttons for any MapView. Works via the camera API so it
- * behaves identically on the home, route and bus maps.
+ * behaves identically on the home, route and bus maps. When `inline` is true,
+ * renders as a flow-positioned stack for combining with other map controls.
  */
 export function MapZoomControls({
   mapRef,
   bottomOffset = 24,
   topOffset,
+  inline = false,
 }: {
   mapRef: React.RefObject<MapView | null>;
   bottomOffset?: number;
   topOffset?: number;
+  inline?: boolean;
 }) {
   const theme = useTheme();
 
@@ -30,11 +33,11 @@ export function MapZoomControls({
     }
   };
 
-  const positioner = topOffset !== undefined ? { top: topOffset } : { bottom: bottomOffset };
+  const positioner = inline ? undefined : topOffset !== undefined ? { top: topOffset } : { bottom: bottomOffset };
   const bg = theme.dark ? 'rgba(16,28,23,0.94)' : 'rgba(255,255,255,0.97)';
 
   return (
-    <View style={[styles.wrap, positioner]} pointerEvents="box-none">
+    <View style={[inline ? styles.inlineWrap : styles.wrap, positioner, !inline && theme.shadow.card]} pointerEvents="box-none">
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Zoom in"
@@ -58,9 +61,10 @@ export function MapZoomControls({
 
 const styles = StyleSheet.create({
   wrap: { position: 'absolute', right: 18, alignItems: 'center' },
+  inlineWrap: { alignItems: 'center' },
   btn: {
-    width: 42,
-    height: 42,
+    width: 44,
+    height: 44,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',

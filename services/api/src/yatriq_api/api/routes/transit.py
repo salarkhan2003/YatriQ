@@ -78,7 +78,7 @@ async def list_stops(
 async def nearby_stops(
     lat: float = Query(ge=-90, le=90),
     lon: float = Query(ge=-180, le=180),
-    limit: int = Query(default=6, ge=1, le=50),
+    limit: int = Query(default=6, ge=1, le=120),
 ) -> dict[str, Any]:
     box = _require_state()
     stops = await box.repo.nearby_stops(lat, lon, limit=limit)
@@ -91,6 +91,7 @@ async def nearby_stops(
                 "latitude": s["lat"],
                 "longitude": s["lon"],
                 "distanceM": s.get("distance_m"),
+                "category": s.get("category", "stop"),
             }
             for s in stops
         ]
@@ -130,9 +131,9 @@ async def stop_arrivals(
 async def journey(
     from_: str = Query(alias="from", min_length=1, max_length=64),
     to: str = Query(min_length=1, max_length=64),
-    limit: int = Query(default=40, ge=1, le=60),
+    limit: int = Query(default=60, ge=1, le=120),
 ) -> dict[str, Any]:
-    """Trip options between two stops for today: live, scheduled, completed."""
+    """Trip options between two stops: live, upcoming today, tomorrow, and recent departed."""
     box = _require_state()
     return await live_service.journey_search(box.live, from_, to, limit)
 
@@ -140,7 +141,7 @@ async def journey(
 @router.get("/vehicles")
 async def vehicles(
     routeId: str | None = Query(default=None, max_length=128),
-    limit: int = Query(default=500, ge=1, le=2000),
+    limit: int = Query(default=1000, ge=1, le=3000),
 ) -> dict[str, Any]:
     box = _require_state()
     payload = await live_service.vehicle_payload(box.live, route_id=routeId, limit=limit)
@@ -158,12 +159,20 @@ async def vehicle_detail(vehicle_id: str) -> dict[str, Any]:
 
 
 @router.get("/search")
-async def search(q: str = Query(min_length=1, max_length=80)) -> dict[str, Any]:
+async def search(
+    q: str = Query(min_length=1, max_length=80),
+    limit: int = Query(default=25, ge=1, le=50),
+) -> dict[str, Any]:
     box = _require_state()
-    result = await box.repo.search(q, limit=8)
+    result = await box.repo.search(q, limit=limit)
     return {
         "routes": [
-            {"id": r["route_id"], "shortName": r["short_name"], "longName": r["long_name"]}
+            {
+                "id": r["route_id"],
+                "shortName": r["short_name"],
+                "longName": r["long_name"],
+                "desc": r.get("route_desc"),
+            }
             for r in result["routes"]
         ],
         "stops": [
@@ -173,6 +182,7 @@ async def search(q: str = Query(min_length=1, max_length=80)) -> dict[str, Any]:
                 "code": s.get("code"),
                 "latitude": s["lat"],
                 "longitude": s["lon"],
+                "category": s.get("category", "stop"),
             }
             for s in result["stops"]
         ],

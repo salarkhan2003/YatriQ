@@ -12,9 +12,10 @@ This is where the honesty rules live:
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -88,6 +89,15 @@ async def vehicle_payload(
     return payload
 
 
+def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6_371_000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
 async def vehicle_detail(ctx: LiveContext, vehicle_id: str) -> dict[str, Any] | None:
     if ctx.snapshot is None:
         return None
@@ -114,25 +124,36 @@ async def vehicle_detail(ctx: LiveContext, vehicle_id: str) -> dict[str, Any] | 
         },
         "trip": None,
         "route": None,
+        "stops": [],
         "nextStops": [],
+        "originStop": None,
+        "destinationStop": None,
+        "currentLocationName": None,
         "progress": None,
         "shape": None,
         "positionSource": "apsrtc-gps",
     }
 
+    repo = ctx.repo
     trip_id = vehicle.trip_id
     if not (vehicle.trip_matched and trip_id):
+        detail["currentLocationName"] = await _nearest_stop_label(
+            repo, vehicle.latitude, vehicle.longitude
+        )
         return detail
 
-    repo = ctx.repo
     trip = await repo.trip_info(trip_id)
     if trip is None:
+        detail["currentLocationName"] = await _nearest_stop_label(
+            repo, vehicle.latitude, vehicle.longitude
+        )
         return detail
     detail["trip"] = trip
     if vehicle.route_id:
         detail["route"] = await repo.get_route(vehicle.route_id)
 
     shape = await repo.trip_shape(trip.get("shape_id"))
+    fraction = 0.0
     if shape:
         fraction, _remaining = project_onto_polyline(shape, vehicle.latitude, vehicle.longitude)
         detail["progress"] = round(fraction, 4)
@@ -146,17 +167,19 @@ async def vehicle_detail(ctx: LiveContext, vehicle_id: str) -> dict[str, Any] | 
         if update:
             prediction_by_sequence = {p.stop_sequence: p for p in update.stop_times}
 
+    all_stops: list[dict[str, Any]] = []
     next_stops: list[dict[str, Any]] = []
-    for entry in upcoming:
-        # The feed carries no currentStopSequence, so "next" stops are those
-        # still ahead of the vehicle: later schedule time and, when the shape
-        # is known, further along the route than the vehicle's position.
-        if entry["arrival_epoch"] < now_epoch - 120:
-            continue
-        if shape and entry.get("lat") is not None:
-            stop_fraction, _ = project_onto_polyline(shape, entry["lat"], entry["lon"])
-            if stop_fraction <= fraction:
-                continue
+    total_stops = len(upcoming)
+    for idx, entry in enumerate(upcoming):
+        has_coords = entry.get("lat") is not None and entry.get("lon") is not None
+        stop_fraction: float | None = None
+        stop_remaining: float | None = None
+        if shape and has_coords:
+            stop_fraction, stop_remaining = project_onto_polyline(shape, entry["lat"], entry["lon"])
+            is_passed = stop_fraction <= fraction
+        else:
+            is_passed = entry["arrival_epoch"] < now_epoch - 120
+
         sequence = entry["stop_sequence"]
         prediction = prediction_by_sequence.get(sequence)
         record: dict[str, Any] = {
@@ -172,20 +195,86 @@ async def vehicle_detail(ctx: LiveContext, vehicle_id: str) -> dict[str, Any] | 
             "delaySeconds": prediction.arrival_delay if prediction else None,
             "estimateTime": None,
             "source": "predicted" if prediction else "scheduled",
+            "passed": is_passed,
+            "isOrigin": idx == 0,
+            "isDestination": idx == total_stops - 1,
         }
-        # Position-based estimate when no explicit prediction exists.
-        if record["predictedTime"] is None and shape and entry.get("lat") is not None:
-            stop_fraction, stop_remaining = project_onto_polyline(shape, entry["lat"], entry["lon"])
-            if stop_fraction > fraction:
-                remaining_m = max(0.0, stop_remaining * (1.0 - fraction))
-                assumed_mps = ctx.estimated_speed_kmh / 3.6
-                record["estimateTime"] = round(now_epoch + remaining_m / assumed_mps)
-                record["source"] = "estimate"
-        next_stops.append(record)
-        if len(next_stops) >= 8:
-            break
+        # Position-based estimate when no explicit prediction exists for upcoming stops.
+        if (
+            not is_passed
+            and record["predictedTime"] is None
+            and shape
+            and has_coords
+            and stop_fraction is not None
+            and stop_remaining is not None
+            and stop_fraction > fraction
+        ):
+            remaining_m = max(0.0, stop_remaining * (1.0 - fraction))
+            assumed_mps = ctx.estimated_speed_kmh / 3.6
+            record["estimateTime"] = round(now_epoch + remaining_m / assumed_mps)
+            record["source"] = "estimate"
+
+        all_stops.append(record)
+        if not is_passed and entry["arrival_epoch"] >= now_epoch - 120 and len(next_stops) < 8:
+            next_stops.append(record)
+
+    detail["stops"] = all_stops
     detail["nextStops"] = next_stops
+    if all_stops:
+        detail["originStop"] = all_stops[0]
+        detail["destinationStop"] = all_stops[-1]
+        detail["currentLocationName"] = _describe_trip_location(
+            all_stops, vehicle.latitude, vehicle.longitude
+        )
+    if not detail["currentLocationName"]:
+        detail["currentLocationName"] = await _nearest_stop_label(
+            repo, vehicle.latitude, vehicle.longitude
+        )
     return detail
+
+
+def _describe_trip_location(
+    stops: list[dict[str, Any]], lat: float, lon: float
+) -> str | None:
+    nearest: dict[str, Any] | None = None
+    nearest_dist = float("inf")
+    for stop in stops:
+        slat, slon = stop.get("latitude"), stop.get("longitude")
+        if slat is None or slon is None:
+            continue
+        dist = _haversine_m(lat, lon, float(slat), float(slon))
+        if dist < nearest_dist:
+            nearest_dist = dist
+            nearest = stop
+
+    if nearest and nearest_dist <= 350 and nearest.get("name"):
+        return f"At {nearest['name']}"
+    if nearest and nearest_dist <= 1500 and nearest.get("name"):
+        return f"Near {nearest['name']}"
+
+    last_passed = next((s for s in reversed(stops) if s.get("passed")), None)
+    first_ahead = next((s for s in stops if not s.get("passed")), None)
+    if last_passed and first_ahead and last_passed.get("name") and first_ahead.get("name"):
+        return f"Between {last_passed['name']} & {first_ahead['name']}"
+    if first_ahead and first_ahead.get("name"):
+        return f"Approaching {first_ahead['name']}"
+    if nearest and nearest.get("name"):
+        return f"Near {nearest['name']}"
+    return None
+
+
+async def _nearest_stop_label(repo: TransitRepository, lat: float, lon: float) -> str | None:
+    stops = await repo.stops_list()
+    nearest_name: str | None = None
+    nearest_dist = 5000.0
+    for stop in stops:
+        dist = _haversine_m(lat, lon, float(stop["lat"]), float(stop["lon"]))
+        if dist < nearest_dist:
+            nearest_dist = dist
+            nearest_name = stop["name"]
+    if not nearest_name:
+        return None
+    return f"At {nearest_name}" if nearest_dist <= 350 else f"Near {nearest_name}"
 
 
 async def upcoming_stop_times_for_trip(
@@ -295,23 +384,22 @@ async def stop_arrivals(ctx: LiveContext, stop_id: str, limit: int = 10) -> dict
 
 
 async def journey_search(
-    ctx: LiveContext, from_id: str, to_id: str, limit: int = 40
+    ctx: LiveContext, from_id: str, to_id: str, limit: int = 60
 ) -> dict[str, Any]:
-    """Trip options between two stops: live, scheduled and completed today.
+    """Trip options between two stops: live, upcoming today, tomorrow, and recent departed.
 
-    Status per option:
-    - "live":      a vehicle is currently reporting on this trip; the ETA at
-                   the destination comes from the trip-updates prediction when
-                   available, else the scheduled time shifted by the reported
-                   delay.
-    - "scheduled": departs later today; nothing is on the road yet.
-    - "completed": already departed today with no vehicle reporting.
+    Queries all corridor trips (not just the first 40 morning rows) and anchors
+    each trip to yesterday (overnight), today, and tomorrow so riders always see
+    buses on the road now, next departures today, tomorrow's first buses, and
+    the most recent departed services.
     """
     repo = ctx.repo
-    day = service_day()
+    today = service_day()
+    yesterday = today - timedelta(days=1)
+    tomorrow = today + timedelta(days=1)
     from_stop = await repo.get_stop(from_id)
     to_stop = await repo.get_stop(to_id)
-    rows = await repo.journey_trips(from_id, to_id, limit)
+    rows = await repo.journey_trips(from_id, to_id, limit=1000)
 
     if ctx.snapshot:
         update_by_trip = ctx.snapshot.trip_updates
@@ -320,12 +408,21 @@ async def journey_search(
         update_by_trip, vehicles_by_trip = {}, {}
 
     now_epoch = time.time()
-    options: list[dict[str, Any]] = []
-    for row in rows:
-        trip_id = row["trip_id"]
-        dep_epoch = seconds_to_epoch_for_day(row["dep_seconds"], day)
-        arr_epoch = seconds_to_epoch_for_day(row["arr_seconds"], day)
+    live_items: list[dict[str, Any]] = []
+    upcoming_today: list[dict[str, Any]] = []
+    upcoming_tomorrow: list[dict[str, Any]] = []
+    departed_recent: list[dict[str, Any]] = []
+    seen_live_trips: set[str] = set()
 
+    def build_option(
+        row: dict[str, Any],
+        dep_epoch: float,
+        arr_epoch: float,
+        status: str,
+        service_day_label: str,
+        vehicle: Any | None,
+    ) -> dict[str, Any]:
+        trip_id = row["trip_id"]
         update = update_by_trip.get(trip_id)
         prediction_by_seq = (
             {p.stop_sequence: p for p in update.stop_times} if update else {}
@@ -337,10 +434,8 @@ async def journey_search(
             if prediction and prediction.arrival_time
             else None
         )
-
-        vehicle = vehicles_by_trip.get(trip_id)
-        if vehicle:
-            status = "live"
+        vehicle_payload_item = None
+        if vehicle is not None:
             if eta is None and delay:
                 eta = round(arr_epoch + delay)
             vehicle_payload_item = {
@@ -352,29 +447,92 @@ async def journey_search(
                 "longitude": vehicle.longitude,
                 "state": vehicle_state(vehicle.timestamp, ctx),
             }
-        elif dep_epoch < now_epoch - 60:
-            status = "completed"
-            vehicle_payload_item = None
-        else:
-            status = "scheduled"
-            vehicle_payload_item = None
+        return {
+            "tripId": trip_id,
+            "routeId": row["route_id"],
+            "routeShortName": row["route_short"],
+            "routeLongName": row["route_long"],
+            "headsign": row["headsign"] or row["short_name"],
+            "serviceNumber": row["short_name"],
+            "depTime": round(dep_epoch),
+            "arrTime": round(arr_epoch),
+            "status": status,
+            "serviceDay": service_day_label,
+            "etaAtDest": eta,
+            "delaySeconds": delay,
+            "vehicle": vehicle_payload_item,
+        }
 
-        options.append(
-            {
-                "tripId": trip_id,
-                "routeId": row["route_id"],
-                "routeShortName": row["route_short"],
-                "routeLongName": row["route_long"],
-                "headsign": row["headsign"] or row["short_name"],
-                "serviceNumber": row["short_name"],
-                "depTime": round(dep_epoch),
-                "arrTime": round(arr_epoch),
-                "status": status,
-                "etaAtDest": eta,
-                "delaySeconds": delay,
-                "vehicle": vehicle_payload_item,
-            }
-        )
+    for row in rows:
+        trip_id = row["trip_id"]
+        service_id = row.get("service_id") or ""
+        dep_sec = int(row["dep_seconds"])
+        arr_sec = int(row["arr_seconds"])
+
+        # 1) Live vehicle currently operating this trip (today or overnight from yesterday)
+        vehicle = vehicles_by_trip.get(trip_id)
+        is_live_today = False
+        if vehicle is not None and trip_id not in seen_live_trips:
+            anchor_day = today
+            if vehicle.start_date == yesterday.strftime("%Y%m%d"):
+                anchor_day = yesterday
+            dep_epoch = seconds_to_epoch_for_day(dep_sec, anchor_day)
+            arr_epoch = seconds_to_epoch_for_day(arr_sec, anchor_day)
+            live_items.append(
+                build_option(row, dep_epoch, arr_epoch, "live", "today", vehicle)
+            )
+            seen_live_trips.add(trip_id)
+            is_live_today = True
+
+        if not is_live_today:
+            # 2) Overnight service started yesterday that departs/arrives today (>= 24:00)
+            if dep_sec >= 86400 and (
+                not service_id or repo.service_runs_on(service_id, yesterday)
+            ):
+                dep_y = seconds_to_epoch_for_day(dep_sec, yesterday)
+                arr_y = seconds_to_epoch_for_day(arr_sec, yesterday)
+                if dep_y >= now_epoch - 180:
+                    upcoming_today.append(
+                        build_option(row, dep_y, arr_y, "scheduled", "today", None)
+                    )
+
+            # 3) Today's scheduled or departed trips
+            if not service_id or repo.service_runs_on(service_id, today):
+                dep_t = seconds_to_epoch_for_day(dep_sec, today)
+                arr_t = seconds_to_epoch_for_day(arr_sec, today)
+                if dep_t >= now_epoch - 180:
+                    upcoming_today.append(
+                        build_option(row, dep_t, arr_t, "scheduled", "today", None)
+                    )
+                else:
+                    departed_recent.append(
+                        build_option(row, dep_t, arr_t, "completed", "today", None)
+                    )
+
+        # 4) Tomorrow's upcoming schedule (early morning & full next-day departures)
+        if not service_id or repo.service_runs_on(service_id, tomorrow):
+            dep_tm = seconds_to_epoch_for_day(dep_sec, tomorrow)
+            arr_tm = seconds_to_epoch_for_day(arr_sec, tomorrow)
+            if dep_tm <= now_epoch + 72 * 3600:
+                upcoming_tomorrow.append(
+                    build_option(row, dep_tm, arr_tm, "scheduled", "tomorrow", None)
+                )
+
+    live_items.sort(key=lambda o: o["etaAtDest"] or o["arrTime"] or o["depTime"])
+    upcoming_today.sort(key=lambda o: o["depTime"])
+    upcoming_tomorrow.sort(key=lambda o: o["depTime"])
+    departed_recent.sort(key=lambda o: o["depTime"], reverse=True)
+
+    # Assemble balanced results so live, upcoming today, tomorrow, and recent
+    # departed each stay represented even on busy corridors with 60+ live buses.
+    selected_tomorrow = upcoming_tomorrow[:10]
+    selected_departed = departed_recent[:6]
+    remaining_for_live_and_today = max(10, limit - len(selected_tomorrow) - len(selected_departed))
+    selected_today = upcoming_today[: max(8, remaining_for_live_and_today // 2)]
+    live_cap = max(10, remaining_for_live_and_today - len(selected_today))
+    selected_live = live_items[:live_cap]
+
+    options = (selected_live + selected_today + selected_tomorrow + selected_departed)[:limit]
 
     return {
         "fromStop": {

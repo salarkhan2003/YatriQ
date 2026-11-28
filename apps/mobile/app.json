@@ -5,11 +5,11 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "scheme": "yatriq",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "light",
     "newArchEnabled": true,
-    "backgroundColor": "#0B1512",
+    "backgroundColor": "#FFFFFF",
     "splash": {
-      "backgroundColor": "#0B1512"
+      "backgroundColor": "#FFFFFF"
     },
     "ios": {
       "supportsTablet": true,
@@ -22,9 +22,16 @@
     "android": {
       "package": "app.yatriq.mobile",
       "adaptiveIcon": {
-        "backgroundColor": "#0B1512",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/adaptive-icon.png"
       },
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "POST_NOTIFICATIONS",
+        "RECEIVE_BOOT_COMPLETED",
+        "VIBRATE"
+      ],
       "edgeToEdgeEnabled": true,
       "config": {
         "googleMaps": {
@@ -36,7 +43,9 @@
       "expo-router",
       "expo-font",
       "expo-splash-screen",
-      "expo-location"
+      "expo-location",
+      "expo-notifications",
+      "./plugins/withCleartextHttp"
     ],
     "experiments": {
       "typedRoutes": false

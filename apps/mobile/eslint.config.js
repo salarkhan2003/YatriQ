@@ -4,7 +4,7 @@ const tseslint = require('typescript-eslint');
 
 module.exports = tseslint.config(
   {
-    ignores: ['node_modules/**', '.expo/**', 'expo-env.d.ts', '*.config.js', 'babel.config.js', 'metro.config.js'],
+    ignores: ['node_modules/**', '.expo/**', 'android/**', 'plugins/**', 'expo-env.d.ts', '*.config.js', 'babel.config.js', 'metro.config.js'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

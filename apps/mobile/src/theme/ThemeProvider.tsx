@@ -16,6 +16,7 @@ export interface Theme {
     textSecondary: string;
     textMuted: string;
     mint: string;
+    onMint: string;
     mintSoft: string;
     amber: string;
     coral: string;
@@ -41,6 +42,7 @@ const darkTheme: Theme = {
     textSecondary: palette.textSecondary,
     textMuted: palette.textMuted,
     mint: palette.mint400,
+    onMint: '#08100C',
     mintSoft: 'rgba(111, 227, 178, 0.14)',
     amber: palette.amber,
     coral: palette.coral,
@@ -66,6 +68,7 @@ const lightTheme: Theme = {
     textSecondary: palette.lightTextSecondary,
     textMuted: palette.lightTextMuted,
     mint: palette.mint600,
+    onMint: '#FFFFFF',
     mintSoft: 'rgba(42, 168, 118, 0.12)',
     amber: '#B97E1C',
     coral: '#C24E38',
@@ -82,7 +85,7 @@ const lightTheme: Theme = {
   },
 };
 
-const ThemeContext = createContext<Theme>(darkTheme);
+const ThemeContext = createContext<Theme>(lightTheme);
 
 export type ThemePreference = 'system' | 'dark' | 'light';
 
@@ -94,7 +97,7 @@ export function ThemeProvider({
   children: React.ReactNode;
 }) {
   const system = useColorScheme();
-  const dark = preference === 'system' ? (system ?? true) !== 'light' : preference === 'dark';
+  const dark = preference === 'system' ? system === 'dark' : preference === 'dark';
 
   const target = dark ? darkTheme : lightTheme;
   // Animated background cross-fade so theme switches feel continuous.

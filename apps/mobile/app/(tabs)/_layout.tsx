@@ -1,7 +1,7 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
 
-import { TabBar } from '../../src/components/TabBar';
+import { TabBar } from '../../src/components/navigation/TabBar';
 
 export default function TabsLayout() {
   return (
@@ -17,6 +17,7 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="index" />
       <Tabs.Screen name="saved" />
+      <Tabs.Screen name="journey" />
       <Tabs.Screen name="alerts" />
       <Tabs.Screen name="profile" />
     </Tabs>

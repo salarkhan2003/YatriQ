@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import MetaData, delete, func, insert, select, text
+from sqlalchemy import MetaData, delete, func, insert, or_, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from yatriq_api.feeds.gtfs import GtfsFeed
@@ -78,6 +78,7 @@ class TransitRepository:
         self._trip_route: dict[str, str] | None = None
         self._trip_service: dict[str, str] | None = None
         self._trip_shape: dict[str, str | None] | None = None
+        self._trip_info_cache: dict[str, dict[str, Any]] | None = None
         self._shape_cache: dict[str, list[list[float]]] = {}
         self._stops_cache: list[dict[str, Any]] | None = None
         self._services: list[dict[str, Any]] = []
@@ -199,6 +200,7 @@ class TransitRepository:
             )
 
         self._trip_route = None
+        self._trip_info_cache = None
         self._shape_cache.clear()
         self._stops_cache = None
         return {
@@ -224,15 +226,26 @@ class TransitRepository:
         """Load small in-memory indexes used by hot request paths."""
         async with self.engine.connect() as connection:
             trip_rows = await connection.execute(
-                select(trips.c.trip_id, trips.c.route_id, trips.c.service_id, trips.c.shape_id)
+                select(
+                    trips.c.trip_id,
+                    trips.c.route_id,
+                    trips.c.service_id,
+                    trips.c.headsign,
+                    trips.c.short_name,
+                    trips.c.shape_id,
+                )
             )
             self._trip_route = {}
             self._trip_service = {}
             self._trip_shape = {}
-            for trip_id, route_id, service_id, shape_id in trip_rows:
-                self._trip_route[trip_id] = route_id
-                self._trip_service[trip_id] = service_id
-                self._trip_shape[trip_id] = shape_id
+            self._trip_info_cache = {}
+            for row in trip_rows:
+                item = dict(row._mapping)
+                trip_id = item["trip_id"]
+                self._trip_route[trip_id] = item["route_id"]
+                self._trip_service[trip_id] = item["service_id"]
+                self._trip_shape[trip_id] = item["shape_id"]
+                self._trip_info_cache[trip_id] = item
         self._stops_cache = None
 
     def set_services(
@@ -273,7 +286,7 @@ class TransitRepository:
             return dict(mapping._mapping) if mapping else None
 
     async def journey_trips(
-        self, from_stop: str, to_stop: str, limit: int = 40
+        self, from_stop: str, to_stop: str, limit: int = 1000
     ) -> list[dict[str, Any]]:
         """Trips serving both stops in order, with times at each end.
 
@@ -291,6 +304,7 @@ class TransitRepository:
                     b.c.stop_sequence.label("to_seq"),
                     b.c.arrival_seconds.label("arr_seconds"),
                     trips.c.route_id,
+                    trips.c.service_id,
                     trips.c.headsign,
                     trips.c.short_name,
                     routes.c.short_name.label("route_short"),
@@ -354,18 +368,10 @@ class TransitRepository:
             return json.loads(value) if value else None
 
     async def trip_info(self, trip_id: str) -> dict[str, Any] | None:
-        if self._trip_route is None:
+        if self._trip_info_cache is None:
             await self.warm_caches()
-        assert self._trip_route is not None
-        route_id = self._trip_route.get(trip_id)
-        if route_id is None:
-            return None
-        async with self.engine.connect() as connection:
-            row = await connection.execute(select(trips).where(trips.c.trip_id == trip_id))
-            mapping = row.first()
-            if mapping is None:
-                return None
-            return dict(mapping._mapping)
+        assert self._trip_info_cache is not None
+        return self._trip_info_cache.get(trip_id)
 
     async def trip_shape(self, shape_id: str | None) -> list[list[float]] | None:
         if not shape_id:
@@ -405,29 +411,71 @@ class TransitRepository:
             key=lambda s: haversine_m(lat, lon, s["lat"], s["lon"]),
         )[:limit]
         return [
-            {**stop, "distance_m": round(haversine_m(lat, lon, stop["lat"], stop["lon"]))}
+            {
+                **stop,
+                "distance_m": round(haversine_m(lat, lon, stop["lat"], stop["lon"])),
+                "category": classify_stop_name(stop["name"]),
+            }
             for stop in ranked
         ]
 
-    async def search(self, term: str, limit: int = 8) -> dict[str, list[dict[str, Any]]]:
-        pattern = f"%{term.lower()}%"
+    async def search(self, term: str, limit: int = 25) -> dict[str, list[dict[str, Any]]]:
+        q_norm = " ".join(term.lower().strip().split())
+        if not q_norm:
+            return {"routes": [], "stops": []}
+
+        patterns = _expand_search_terms(q_norm)
+        route_clauses = [
+            (func.lower(routes.c.short_name).like(f"%{p}%"))
+            | (func.lower(routes.c.long_name).like(f"%{p}%"))
+            for p in patterns
+        ]
+
+        # Also support multi-word queries where words are separated by hyphens/etc.
+        raw_tokens = [t for t in q_norm.split(" ") if len(t) >= 2]
+        city_tokens = [t for t in raw_tokens if t not in _SEARCH_NOISE_WORDS]
+        hub_intent = any(w in q_norm for w in _HUB_INTENT_WORDS)
+        if len(raw_tokens) > 1:
+            token_route_clause = func.lower(routes.c.long_name).like(f"%{raw_tokens[0]}%")
+            for tok in raw_tokens[1:]:
+                token_route_clause = token_route_clause & func.lower(
+                    routes.c.long_name
+                ).like(f"%{tok}%")
+            route_clauses.append(token_route_clause)
+
+        candidate_limit = max(limit * 4, 80)
         async with self.engine.connect() as connection:
             route_rows = await connection.execute(
                 select(routes)
-                .where(
-                    (func.lower(routes.c.short_name).like(pattern))
-                    | (func.lower(routes.c.long_name).like(pattern))
-                )
+                .where(or_(*route_clauses))
                 .order_by(routes.c.short_name)
-                .limit(limit)
+                .limit(candidate_limit)
             )
-            stop_rows = await connection.execute(
-                select(stops).where(func.lower(stops.c.name).like(pattern)).limit(limit)
-            )
-            return {
-                "routes": [dict(r._mapping) for r in route_rows],
-                "stops": [dict(r._mapping) for r in stop_rows],
-            }
+            raw_routes = [dict(r._mapping) for r in route_rows]
+
+        # Match stops against the full cached catalog in Python so broad aliases
+        # (like bus-stand synonyms) never crowd out real hubs via arbitrary SQL LIMIT.
+        all_stops = await self.stops_list()
+        matched_stops: list[dict[str, Any]] = []
+        for s in all_stops:
+            name_low = str(s.get("name") or "").lower()
+            code_low = str(s.get("code") or "").lower()
+            if _stop_matches(
+                name_low, code_low, q_norm, patterns, raw_tokens, city_tokens, hub_intent
+            ):
+                matched_stops.append(s)
+
+        ranked_routes = sorted(
+            raw_routes, key=lambda r: _route_rank_key(r, q_norm, patterns)
+        )[:limit]
+        ranked_stops = []
+        for s in sorted(
+            matched_stops,
+            key=lambda s: _stop_rank_key(s, q_norm, patterns, city_tokens, hub_intent),
+        )[:limit]:
+            ranked_stops.append({**s, "category": classify_stop_name(s["name"])})
+
+        return {"routes": ranked_routes, "stops": ranked_stops}
 
     async def stop_times_for_trip(self, trip_id: str) -> list[dict[str, Any]]:
         """All scheduled stop times of a trip, in sequence order."""
@@ -471,6 +519,12 @@ class TransitRepository:
                         continue
                 results.append(record)
             return results
+
+    def service_runs_on(self, service_id: str, day: date) -> bool:
+        """Return whether ``service_id`` operates on ``day`` when calendar data is loaded."""
+        if not self._services:
+            return True
+        return self._service_runs(service_id, day)
 
     def _service_runs(self, service_id: str, day: date) -> bool:
         exception = next(
@@ -590,3 +644,173 @@ def seconds_to_epoch_for_day(seconds: int, day: date) -> float:
     tz = ZoneInfo(TZ_IDENTIFIER)
     noon = datetime(day.year, day.month, day.day, 12, 0, 0, tzinfo=tz)
     return (noon + timedelta(seconds=seconds - 12 * 3600)).timestamp()
+
+
+_SEARCH_ALIASES: dict[str, tuple[str, ...]] = {
+    "tirupati": ("tirupathi",),
+    "tirupathi": ("tirupati",),
+    "vizag": ("visakhapatnam", "vsp"),
+    "visakhapatnam": ("vsp",),
+    "vijayawada": ("vja", "pnbs", "autonagar bus station"),
+    "pandit nehru": ("pnbs", "vijayawada"),
+    "pandit": ("pnbs",),
+    "nehru bus": ("pnbs",),
+    "pnbs": ("pnbs", "vijayawada"),
+    "vja": ("vijayawada", "pnbs"),
+    "rajahmundry": ("rajamahendravaram", "rjy"),
+    "rajamahendravaram": ("rajahmundry", "rjy"),
+    "bangalore": ("bng", "kempegowda", "majestic"),
+    "bengaluru": ("bng", "kempegowda", "majestic"),
+    "hyderabad": ("mgbs", "cbs", "bhel"),
+    "mahatma gandhi": ("mgbs",),
+    "cuddapah": ("kadapa", "kdp"),
+    "kadapa": ("kdp",),
+    "anantapur": ("ananthapur",),
+    "ananthapur": ("anantapur",),
+    "guntur": ("gnt", "guntur bs"),
+    "eluru": ("elr",),
+    "ongole": ("ogl",),
+    "kakinada": ("kkd",),
+    "nellore": ("nlr",),
+    "bus stand": ("busstand", "bustand", "bus station"),
+    "busstand": ("bus stand", "bustand", "bus station"),
+    "bustand": ("bus stand", "busstand", "bus station"),
+    "bus station": ("bus stand", "busstand", "bustand"),
+}
+
+_SEARCH_NOISE_WORDS = frozenset({
+    "rtc",
+    "apsrtc",
+    "tsrtc",
+    "bus",
+    "stand",
+    "bustand",
+    "busstand",
+    "station",
+    "bs",
+    "stop",
+    "depot",
+    "complex",
+    "terminal",
+})
+
+_HUB_INTENT_WORDS = (
+    "bus stand",
+    "bustand",
+    "busstand",
+    "bus station",
+    "rtc",
+    "bs",
+    "terminal",
+    "depot",
+    "pnbs",
+    "mgbs",
+    "cbs",
+    "pandit nehru",
+)
+
+_HUB_TOKENS = (
+    "bus stand",
+    "busstand",
+    "bustand",
+    "bus station",
+    "pnbs",
+    "mgbs",
+    "cbs",
+    "o b s",
+    "obs",
+    "terminal",
+    "hi-tech",
+    "hitech",
+    "depot",
+)
+
+
+def _expand_search_terms(q_norm: str) -> list[str]:
+    terms: list[str] = [q_norm]
+    if " " in q_norm:
+        collapsed = q_norm.replace(" ", "")
+        if collapsed not in terms:
+            terms.append(collapsed)
+    for key, aliases in _SEARCH_ALIASES.items():
+        if q_norm == key or (len(key) >= 4 and key in q_norm):
+            for alias in aliases:
+                if alias not in terms:
+                    terms.append(alias)
+    return terms
+
+
+def _stop_matches(
+    name_low: str,
+    code_low: str,
+    q_norm: str,
+    patterns: list[str],
+    raw_tokens: list[str],
+    city_tokens: list[str],
+    hub_intent: bool,
+) -> bool:
+    if any(p in name_low or p in code_low for p in patterns):
+        return True
+    if len(raw_tokens) > 1 and all(tok in name_low for tok in raw_tokens):
+        return True
+    if hub_intent and city_tokens:
+        # Handle natural city + hub phrasing like "Guntur RTC Bustand" matching "Guntur Bs"
+        city_match = all(
+            tok in name_low or any(a in name_low for a in _SEARCH_ALIASES.get(tok, ()))
+            for tok in city_tokens
+        )
+        if city_match:
+            return True
+    return False
+
+
+def classify_stop_name(name: str) -> str:
+    low = name.lower().strip()
+    words = low.replace("-", " ").split()
+    if any(tok in low for tok in _HUB_TOKENS) or "bs" in words:
+        return "bus_stand"
+    if "railway" in low or "rly" in words:
+        return "railway"
+    if "airport" in low or "rgia" in words:
+        return "airport"
+    return "stop"
+
+
+def _stop_rank_key(
+    stop: dict[str, Any],
+    q_norm: str,
+    patterns: list[str],
+    city_tokens: list[str] | None = None,
+    hub_intent: bool = False,
+) -> tuple[int, int, int, int, str]:
+    name_low = str(stop.get("name") or "").lower().strip()
+    cat = classify_stop_name(name_low)
+    exact = 0 if name_low == q_norm else 1
+    city_and_hub = (
+        0
+        if (
+            hub_intent
+            and cat == "bus_stand"
+            and city_tokens
+            and any(
+                tok in name_low or any(a in name_low for a in _SEARCH_ALIASES.get(tok, ()))
+                for tok in city_tokens
+            )
+        )
+        else 1
+    )
+    is_hub = 0 if cat == "bus_stand" else (1 if cat in ("railway", "airport") else 2)
+    starts = 0 if any(name_low.startswith(p) for p in patterns) else 1
+    return (exact, city_and_hub, is_hub, starts, name_low)
+
+
+def _route_rank_key(
+    route: dict[str, Any], q_norm: str, patterns: list[str]
+) -> tuple[int, int, str]:
+    short_low = str(route.get("short_name") or "").lower().strip()
+    long_low = str(route.get("long_name") or "").lower().strip()
+    exact_short = 0 if short_low == q_norm else (1 if short_low.startswith(q_norm) else 2)
+    direct = 0 if (q_norm in short_low or q_norm in long_low) else 1
+    if direct == 1 and any(p in long_low for p in patterns):
+        direct = 0
+    return (exact_short, direct, short_low)

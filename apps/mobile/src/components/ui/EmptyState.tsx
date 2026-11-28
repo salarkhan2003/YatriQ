@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { useTheme } from '../../theme/ThemeProvider';
-import { BusIllustration } from '../BusIllustration';
+import { BusIllustration } from '../transit/BusIllustration';
 
 interface EmptyStateProps {
   title: string;

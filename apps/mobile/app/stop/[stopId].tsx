@@ -3,22 +3,25 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Arrival, StopArrivals } from '../../src/models/transit';
 import { getTransitSource } from '../../src/services/transit/source';
 import { useFavoritesStore } from '../../src/store/favorites';
+import { useRemindersStore } from '../../src/store/reminders';
+import { cancelArrivalReminder, scheduleArrivalReminder } from '../../src/services/notifications';
 import { useHaptics } from '../../src/hooks/use-haptics';
 import { DataSourceBadge } from '../../src/components/ui/DataSourceBadge';
 import { SkeletonRow } from '../../src/components/ui/Skeleton';
 import { EmptyState } from '../../src/components/ui/EmptyState';
+import { useSafeTop } from '../../src/components/ui/Screen';
+import { formatEtaCountdown } from '../../src/lib/geo';
 import { useTheme } from '../../src/theme/ThemeProvider';
 
 /** Stop details: arrivals board distinguishing predicted, estimated and scheduled times. */
 export default function StopDetailScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
+  const topPad = useSafeTop(10);
   const haptics = useHaptics();
   const { stopId } = useLocalSearchParams<{ stopId: string }>();
   const source = useMemo(() => getTransitSource(), []);
@@ -28,6 +31,7 @@ export default function StopDetailScreen() {
 
   const saved = useFavoritesStore((s) => s.saved.some((i) => i.id === stopId));
   const toggleSaved = useFavoritesStore((s) => s.toggleSaved);
+  const reminders = useRemindersStore((s) => s.reminders);
 
   useEffect(() => {
     let cancelled = false;
@@ -54,7 +58,7 @@ export default function StopDetailScreen() {
 
   return (
     <View style={[styles.fill, { backgroundColor: theme.colors.background }]}>
-      <Animated.View entering={FadeInDown.duration(280)} style={[styles.header, { paddingTop: insets.top + 10 }]}>
+      <Animated.View entering={FadeInDown.duration(280)} style={[styles.header, { paddingTop: topPad }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Back"
@@ -71,6 +75,18 @@ export default function StopDetailScreen() {
             {data?.stop.code ?? stopId}
           </Text>
         </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Plan journey to this stop"
+          onPress={() => {
+            haptics.tap();
+            router.push({ pathname: '/journey', params: { toStopId: stopId, toName: data?.stop.name ?? '' } });
+          }}
+          hitSlop={10}
+          style={({ pressed }) => [styles.circle, { backgroundColor: theme.colors.surfaceElevated }, pressed && { opacity: 0.7 }]}
+        >
+          <Ionicons name="navigate-outline" size={18} color={theme.colors.mint} />
+        </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={saved ? 'Remove from saved' : 'Save stop'}
@@ -119,40 +135,77 @@ export default function StopDetailScreen() {
             message="No upcoming services are scheduled at this stop in the current timetable."
           />
         ) : (
-          data!.arrivals.map((a: Arrival, i: number) => (
-            <Pressable
-              key={`${a.tripId}-${a.stopSequence}`}
-              onPress={
-                a.liveVehicleId
-                  ? () => {
+          data!.arrivals.map((a: Arrival, i: number) => {
+            const etaEpoch = a.predicted ?? a.estimate ?? a.scheduled;
+            const remKey = `stop-${stopId}-${a.tripId}-${a.stopSequence}`;
+            const hasReminder = reminders.some((r) => r.key === remKey);
+            return (
+              <Pressable
+                key={`${a.tripId}-${a.stopSequence}-${i}`}
+                onPress={
+                  a.liveVehicleId
+                    ? () => {
+                        haptics.tap();
+                        router.push(`/bus/${a.liveVehicleId}`);
+                      }
+                    : undefined
+                }
+                style={({ pressed }) => [
+                  styles.arrivalRow,
+                  i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border },
+                  pressed && { opacity: 0.7 },
+                ]}
+              >
+                <View style={[styles.routeBadge, { backgroundColor: tintFor(a.routeId) }]}>
+                  <Text style={styles.routeBadgeText}>{serviceLabel(a)}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[theme.typography.subheading, { color: theme.colors.text }]} numberOfLines={1}>
+                    {a.headsign}
+                  </Text>
+                  <Text style={[theme.typography.label, { color: theme.colors.textMuted }]}>
+                    Scheduled {formatClock(a.scheduled)}
+                  </Text>
+                </View>
+                <EtaCell a={a} theme={theme} />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={hasReminder ? 'Cancel arrival reminder' : 'Notify me before arrival'}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    if (hasReminder) {
                       haptics.tap();
-                      router.push(`/bus/${a.liveVehicleId}`);
+                      void cancelArrivalReminder(remKey);
+                    } else if (etaEpoch) {
+                      haptics.success();
+                      void scheduleArrivalReminder({
+                        key: remKey,
+                        routeLabel: `Bus ${serviceLabel(a)}`,
+                        stopName: data?.stop.name ?? stopId,
+                        etaEpoch,
+                        targetUrl: a.liveVehicleId ? `/bus/${a.liveVehicleId}` : `/stop/${stopId}`,
+                      });
                     }
-                  : undefined
-              }
-              style={({ pressed }) => [
-                styles.arrivalRow,
-                i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border },
-                pressed && { opacity: 0.7 },
-              ]}
-            >
-              <View style={[styles.routeBadge, { backgroundColor: tintFor(a.routeId) }]}>
-                <Text style={styles.routeBadgeText}>{serviceLabel(a)}</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[theme.typography.subheading, { color: theme.colors.text }]} numberOfLines={1}>
-                  {a.headsign}
-                </Text>
-                <Text style={[theme.typography.label, { color: theme.colors.textMuted }]}>
-                  Scheduled {formatClock(a.scheduled)}
-                </Text>
-              </View>
-              <EtaCell a={a} theme={theme} />
-              {a.liveVehicleId ? (
-                <Ionicons name="chevron-forward" size={14} color={theme.colors.textMuted} />
-              ) : null}
-            </Pressable>
-          ))
+                  }}
+                  hitSlop={8}
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 10,
+                    backgroundColor: hasReminder ? theme.colors.mintSoft : theme.colors.surfaceElevated,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Ionicons
+                    name={hasReminder ? 'notifications' : 'notifications-outline'}
+                    size={16}
+                    color={hasReminder ? theme.colors.mint : theme.colors.textMuted}
+                  />
+                </Pressable>
+              </Pressable>
+            );
+          })
         )}
       </Animated.View>
 
@@ -188,9 +241,9 @@ function EtaCell({ a, theme }: { a: Arrival; theme: ReturnType<typeof useTheme> 
     const late = (a.delaySeconds ?? 0) >= 60;
     return (
       <View style={{ alignItems: 'flex-end', gap: 3 }}>
-        <Text style={[theme.typography.heading, { color: theme.colors.mint }]}>{formatClock(epoch)}</Text>
+        <Text style={[theme.typography.heading, { color: theme.colors.mint }]}>ETA {formatClock(epoch)}</Text>
         <Text style={[theme.typography.micro, { color: theme.colors.mint }]}>
-          {late ? `live · +${Math.round((a.delaySeconds ?? 0) / 60)} min` : 'live prediction'}
+          {formatEtaCountdown(epoch)} · {late ? `+${Math.round((a.delaySeconds ?? 0) / 60)} min` : 'live prediction'}
         </Text>
       </View>
     );
@@ -198,15 +251,19 @@ function EtaCell({ a, theme }: { a: Arrival; theme: ReturnType<typeof useTheme> 
   if (a.source === 'estimate' && epoch) {
     return (
       <View style={{ alignItems: 'flex-end', gap: 3 }}>
-        <Text style={[theme.typography.heading, { color: theme.colors.textSecondary }]}>{formatClock(epoch)}</Text>
-        <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>estimate</Text>
+        <Text style={[theme.typography.heading, { color: theme.colors.textSecondary }]}>ETA {formatClock(epoch)}</Text>
+        <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>
+          {formatEtaCountdown(epoch)} · estimate
+        </Text>
       </View>
     );
   }
   return (
     <View style={{ alignItems: 'flex-end', gap: 3 }}>
       <Text style={[theme.typography.heading, { color: theme.colors.text }]}>{formatClock(a.scheduled)}</Text>
-      <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>schedule</Text>
+      <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>
+        {formatEtaCountdown(a.scheduled)} · schedule
+      </Text>
     </View>
   );
 }

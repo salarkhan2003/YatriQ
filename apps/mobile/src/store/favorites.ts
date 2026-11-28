@@ -16,6 +16,8 @@ interface FavoritesState {
   saved: SavedItem[];
   recents: Journey[];
   toggleSaved: (item: Omit<SavedItem, 'savedAt'>) => void;
+  removeSaved: (id: string) => void;
+  clearSaved: () => void;
   isSaved: (id: string) => boolean;
   addRecent: (journey: Journey) => void;
   clearRecents: () => void;
@@ -36,6 +38,11 @@ export const useFavoritesStore = create<FavoritesState>()(
             : [{ ...item, savedAt: Date.now() }, ...state.saved],
         }));
       },
+      removeSaved: (id) =>
+        set((state) => ({
+          saved: state.saved.filter((s) => s.id !== id),
+        })),
+      clearSaved: () => set({ saved: [] }),
       isSaved: (id) => get().saved.some((s) => s.id === id),
       addRecent: (journey) =>
         set((state) => ({

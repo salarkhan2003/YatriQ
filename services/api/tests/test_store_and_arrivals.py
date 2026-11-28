@@ -74,7 +74,16 @@ def _mini_gtfs_zip() -> bytes:
         archive.writestr(
             "stops.txt",
             csv(
-                "stop_id,stop_name,stop_lat,stop_lon\ns1,Alpha,16.5,80.6\ns2,Mid,16.51,80.61\ns3,Beta,16.52,80.62\n"
+                "stop_id,stop_name,stop_lat,stop_lon\n"
+                "s1,Alpha,16.5,80.6\n"
+                "s2,Mid,16.51,80.61\n"
+                "s3,Beta,16.52,80.62\n"
+                "s4,Tirupathi,13.628,79.419\n"
+                "s5,Tirupathi Bus Stand,13.630,79.420\n"
+                "s6,Pnbs,16.511,80.617\n"
+                "s7,Vijayawada Bypass,16.520,80.650\n"
+                "s8,Guntur Bs,16.306,80.436\n"
+                "s9,Guntur,16.300,80.430\n"
             ),
         )
         archive.writestr(
@@ -251,8 +260,10 @@ async def test_load_and_query_repo(repo: TransitRepository) -> None:
 
 async def test_arrivals_prediction_beats_schedule(repo: TransitRepository) -> None:
     now = time.time()
+    snap = _snapshot(now)
+    snap.vehicles[0].trip_matched = True
     ctx = LiveContext(
-        repo=repo, snapshot=_snapshot(now), stale_after_seconds=90.0, estimated_speed_kmh=22.0
+        repo=repo, snapshot=snap, stale_after_seconds=90.0, estimated_speed_kmh=22.0
     )
     result = await stop_arrivals(ctx, "s3")
     assert result is not None
@@ -282,8 +293,10 @@ async def test_arrivals_estimateWithoutPrediction_labels_estimate(repo: TransitR
 
 async def test_arrivals_unknown_stop(repo: TransitRepository) -> None:
     now = time.time()
+    snap = _snapshot(now)
+    snap.vehicles[0].trip_matched = True
     ctx = LiveContext(
-        repo=repo, snapshot=_snapshot(now), stale_after_seconds=90.0, estimated_speed_kmh=22.0
+        repo=repo, snapshot=snap, stale_after_seconds=90.0, estimated_speed_kmh=22.0
     )
     assert await stop_arrivals(ctx, "missing") is None
 
@@ -296,3 +309,88 @@ async def test_stale_vehicle_state(repo: TransitRepository) -> None:
     assert vehicle_state(int(now - 10), ctx) == "live"
     assert vehicle_state(int(now - 300), ctx) == "stale"
     assert vehicle_state(0, ctx) == "stale"
+
+
+async def test_city_search_matches_aliases_and_ranks_bus_stands_first(
+    repo: TransitRepository,
+) -> None:
+    # Spelling alias: "tirupati" finds real GTFS "Tirupathi" and "Tirupathi Bus Stand"
+    tpt = await repo.search("tirupati")
+    names = [s["name"] for s in tpt["stops"]]
+    assert "Tirupathi Bus Stand" in names
+    assert "Tirupathi" in names
+    # Bus stand ranks first among stops
+    assert tpt["stops"][0]["name"] == "Tirupathi Bus Stand"
+    assert tpt["stops"][0]["category"] == "bus_stand"
+
+    # City alias: "vijayawada" surfaces real hub "Pnbs" (bus stand) before bypass stop
+    vja = await repo.search("vijayawada")
+    vja_names = [s["name"] for s in vja["stops"]]
+    assert "Pnbs" in vja_names
+    assert vja["stops"][0]["name"] == "Pnbs"
+    assert vja["stops"][0]["category"] == "bus_stand"
+
+    # Natural phrasing: "Vijayawada bus stand" / "Pandit Nehru Bus Station" / "Guntur RTC Bustand"
+    pnbs_q = await repo.search("Pandit Nehru Bus Station")
+    assert pnbs_q["stops"] and pnbs_q["stops"][0]["name"] == "Pnbs"
+
+    vja_bs = await repo.search("Vijayawada bus stand")
+    assert vja_bs["stops"] and vja_bs["stops"][0]["name"] == "Pnbs"
+
+    gnt_rtc = await repo.search("Guntur RTC Bustand")
+    assert gnt_rtc["stops"] and gnt_rtc["stops"][0]["name"] == "Guntur Bs"
+    assert gnt_rtc["stops"][0]["category"] == "bus_stand"
+
+
+async def test_journey_search_returns_live_upcoming_and_tomorrow(
+    repo: TransitRepository,
+) -> None:
+    from yatriq_api.feeds.live import journey_search
+
+    now = time.time()
+    snap = _snapshot(now)
+    snap.vehicles[0].trip_matched = True
+    ctx = LiveContext(
+        repo=repo, snapshot=snap, stale_after_seconds=90.0, estimated_speed_kmh=22.0
+    )
+    res = await journey_search(ctx, "s1", "s3")
+    statuses = {o["status"] for o in res["options"]}
+    days = {o["serviceDay"] for o in res["options"]}
+    assert "live" in statuses
+    assert "scheduled" in statuses
+    assert "tomorrow" in days
+
+    # Without live snapshot, scheduled today + tomorrow both surface
+    ctx_sched = LiveContext(
+        repo=repo, snapshot=None, stale_after_seconds=90.0, estimated_speed_kmh=22.0
+    )
+    res_sched = await journey_search(ctx_sched, "s1", "s3")
+    assert {o["serviceDay"] for o in res_sched["options"]} == {"today", "tomorrow"}
+
+
+async def test_vehicle_detail_returns_origin_middle_destination_and_location(
+    repo: TransitRepository,
+) -> None:
+    from yatriq_api.feeds.live import vehicle_detail
+
+    now = time.time()
+    snap = _snapshot(now)
+    snap.vehicles[0].trip_matched = True
+    snap.vehicles[0].latitude = 16.502
+    snap.vehicles[0].longitude = 80.602
+    ctx = LiveContext(
+        repo=repo, snapshot=snap, stale_after_seconds=90.0, estimated_speed_kmh=22.0
+    )
+    detail = await vehicle_detail(ctx, "v1")
+    assert detail is not None
+    assert detail["originStop"] is not None
+    assert detail["originStop"]["stopId"] == "s1"
+    assert detail["originStop"]["isOrigin"] is True
+    assert detail["destinationStop"] is not None
+    assert detail["destinationStop"]["stopId"] == "s3"
+    assert detail["destinationStop"]["isDestination"] is True
+    assert [s["stopId"] for s in detail["stops"]] == ["s1", "s2", "s3"]
+    assert detail["stops"][0]["passed"] is True
+    assert detail["stops"][1]["passed"] is False
+    assert detail["stops"][2]["passed"] is False
+    assert detail["currentLocationName"] is not None
