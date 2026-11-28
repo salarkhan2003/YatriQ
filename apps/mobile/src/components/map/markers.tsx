@@ -1,5 +1,5 @@
-import React from 'react';
-import { Marker } from 'react-native-maps';
+import React, { useMemo } from 'react';
+import { GeoJSONSource, Images, Layer } from '@maplibre/maplibre-react-native';
 
 import busAmber from '../../../assets/markers/bus-amber.png';
 import busCoral from '../../../assets/markers/bus-coral.png';
@@ -17,6 +17,24 @@ import stopSelected from '../../../assets/markers/stop-selected.png';
 import { formatDistance, haversineMeters, inferStopCategory } from '../../lib/geo';
 import type { TransitStop, Vehicle } from '../../models/transit';
 
+const MARKER_IMAGES = {
+  'bus-amber': busAmber,
+  'bus-coral': busCoral,
+  'bus-mint': busMint,
+  'bus-selected': busSelected,
+  'bus-sky': busSky,
+  'bus-slate': busSlate,
+  'bus-violet': busViolet,
+  'stop-destination': stopDestination,
+  'stop-hub': stopHub,
+  'stop-origin': stopOrigin,
+  'stop-passed': stopPassed,
+  'stop-regular': stopRegular,
+  'stop-selected': stopSelected,
+} as const;
+
+type MarkerIconName = keyof typeof MARKER_IMAGES;
+
 /** Mix a hex colour toward white (pct>0) or black (pct<0). */
 export function shade(hex: string, pct: number): string {
   const clean = hex.replace('#', '');
@@ -30,100 +48,180 @@ export function shade(hex: string, pct: number): string {
   return `#${(0x1000000 + (mix(r) << 16) + (mix(g) << 8) + mix(b)).toString(16).slice(1)}`;
 }
 
-function busPinForColor(hex: string, state: Vehicle['state'], isSelected: boolean): number {
-  if (isSelected) return busSelected;
-  if (state === 'stale') return busSlate;
+function busIconForColor(hex: string, state: Vehicle['state'], isSelected: boolean): MarkerIconName {
+  if (isSelected) return 'bus-selected';
+  if (state === 'stale') return 'bus-slate';
   const c = (hex || '').toUpperCase();
-  if (c.includes('5BB8') || c.includes('8FC7') || c.includes('7CC4')) return busSky;
-  if (c.includes('F0B3')) return busAmber;
-  if (c.includes('C9A6') || c.includes('B79B')) return busViolet;
-  if (c.includes('F083')) return busCoral;
-  return busMint;
+  if (c.includes('5BB8') || c.includes('8FC7') || c.includes('7CC4')) return 'bus-sky';
+  if (c.includes('F0B3')) return 'bus-amber';
+  if (c.includes('C9A6') || c.includes('B79B')) return 'bus-violet';
+  if (c.includes('F083')) return 'bus-coral';
+  return 'bus-mint';
 }
 
-/**
- * Live vehicle marker rendered using native high-DPI teardrop PNG assets
- * (`Marker.image`). Bypassing Fabric View snapshots completely prevents
- * clipped or blank markers on Google Maps Android.
- */
-export function BusMarker({
-  vehicle,
-  color,
-  routeCode: _routeCode,
-  selected = false,
-  alwaysTrack = false,
-  onPress,
-}: {
-  vehicle: Vehicle;
-  color: string;
-  routeCode?: string;
-  selected?: boolean;
-  alwaysTrack?: boolean;
-  onPress?: () => void;
-}) {
-  const isHighlighted = selected || alwaysTrack;
-  const pinImage = busPinForColor(color, vehicle.state, isHighlighted);
-
-  return (
-    <Marker
-      coordinate={{ latitude: vehicle.latitude, longitude: vehicle.longitude }}
-      image={pinImage}
-      anchor={{ x: 0.5, y: 0.94 }}
-      zIndex={isHighlighted ? 999 : 25}
-      tracksViewChanges={false}
-      onPress={(e) => {
-        e.stopPropagation?.();
-        onPress?.();
-      }}
-    />
-  );
-}
-
-/**
- * High-contrast transit stop pin rendered natively via PNG bitmaps (no clipping).
- */
-export function StopMarker({
-  stop,
-  selected = false,
-  role,
+function stopIconForPin(
+  stop: Pick<TransitStop, 'name' | 'category'>,
+  selected: boolean,
+  role?: 'origin' | 'middle' | 'destination',
   passed = false,
-  onPress,
-}: {
-  stop: TransitStop;
-  selected?: boolean;
-  role?: 'origin' | 'middle' | 'destination';
-  passed?: boolean;
-  onPress?: () => void;
-}) {
+): { icon: MarkerIconName; sortKey: number } {
   const category = inferStopCategory(stop.name, stop.category);
   const isHub = category === 'bus_stand' || category === 'railway';
   const isEndpoint = role === 'origin' || role === 'destination';
 
-  const pinImage: number =
+  const icon: MarkerIconName =
     role === 'origin'
-      ? stopOrigin
+      ? 'stop-origin'
       : role === 'destination'
-        ? stopDestination
+        ? 'stop-destination'
         : passed && !selected
-          ? stopPassed
+          ? 'stop-passed'
           : selected
-            ? stopSelected
+            ? 'stop-selected'
             : isHub
-              ? stopHub
-              : stopRegular;
+              ? 'stop-hub'
+              : 'stop-regular';
+
+  const sortKey = isEndpoint ? 600 : selected ? 500 : isHub ? 15 : 8;
+  return { icon, sortKey };
+}
+
+/** Registers high-DPI bus & stop pin PNGs into the active MapLibre style. */
+export function MapMarkerImages() {
+  return <Images images={MARKER_IMAGES} />;
+}
+
+export interface BusPinItem {
+  vehicle: Vehicle;
+  color: string;
+  selected?: boolean;
+}
+
+/** GPU-rendered MapLibre symbol layer for live buses. */
+export function BusPinsLayer({
+  idPrefix,
+  items,
+  onPress,
+}: {
+  idPrefix: string;
+  items: BusPinItem[];
+  onPress?: (vehicleId: string) => void;
+}) {
+  const data = useMemo<GeoJSON.FeatureCollection>(
+    () => ({
+      type: 'FeatureCollection',
+      features: items.map(({ vehicle, color, selected = false }) => ({
+        type: 'Feature',
+        id: vehicle.id,
+        properties: {
+          id: vehicle.id,
+          icon: busIconForColor(color, vehicle.state, selected),
+          sortKey: selected ? 999 : 25,
+        },
+        geometry: {
+          type: 'Point',
+          coordinates: [vehicle.longitude, vehicle.latitude],
+        },
+      })),
+    }),
+    [items],
+  );
 
   return (
-    <Marker
-      coordinate={{ latitude: stop.latitude, longitude: stop.longitude }}
-      image={pinImage}
-      anchor={passed && role === 'middle' ? { x: 0.5, y: 0.5 } : { x: 0.5, y: 0.94 }}
-      zIndex={isEndpoint ? 600 : selected ? 500 : isHub ? 15 : 8}
-      tracksViewChanges={false}
-      onPress={(e) => {
-        e.stopPropagation?.();
-        onPress?.();
-      }}
-    />
+    <GeoJSONSource
+      id={`${idPrefix}-source`}
+      data={data}
+      onPress={
+        onPress
+          ? (e) => {
+              e.stopPropagation();
+              const id = e.nativeEvent.features[0]?.properties?.id;
+              if (typeof id === 'string') onPress(id);
+            }
+          : undefined
+      }
+    >
+      <Layer
+        id={`${idPrefix}-layer`}
+        type="symbol"
+        layout={{
+          'icon-image': ['get', 'icon'],
+          'icon-anchor': 'bottom',
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'symbol-sort-key': ['get', 'sortKey'],
+        }}
+      />
+    </GeoJSONSource>
+  );
+}
+
+export interface StopPinItem {
+  stop: Pick<TransitStop, 'id' | 'name' | 'latitude' | 'longitude' | 'category'>;
+  selected?: boolean;
+  role?: 'origin' | 'middle' | 'destination';
+  passed?: boolean;
+}
+
+/** GPU-rendered MapLibre symbol layer for stops and bus stands. */
+export function StopPinsLayer({
+  idPrefix,
+  stops,
+  onPress,
+}: {
+  idPrefix: string;
+  stops: StopPinItem[];
+  onPress?: (stopId: string) => void;
+}) {
+  const data = useMemo<GeoJSON.FeatureCollection>(
+    () => ({
+      type: 'FeatureCollection',
+      features: stops.map(({ stop, selected = false, role, passed = false }) => {
+        const { icon, sortKey } = stopIconForPin(stop, selected, role, passed);
+        return {
+          type: 'Feature',
+          id: stop.id,
+          properties: {
+            id: stop.id,
+            icon,
+            sortKey,
+          },
+          geometry: {
+            type: 'Point',
+            coordinates: [stop.longitude, stop.latitude],
+          },
+        };
+      }),
+    }),
+    [stops],
+  );
+
+  return (
+    <GeoJSONSource
+      id={`${idPrefix}-source`}
+      data={data}
+      onPress={
+        onPress
+          ? (e) => {
+              e.stopPropagation();
+              const id = e.nativeEvent.features[0]?.properties?.id;
+              if (typeof id === 'string') onPress(id);
+            }
+          : undefined
+      }
+    >
+      <Layer
+        id={`${idPrefix}-layer`}
+        type="symbol"
+        layout={{
+          'icon-image': ['get', 'icon'],
+          'icon-anchor': 'bottom',
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'symbol-sort-key': ['get', 'sortKey'],
+        }}
+      />
+    </GeoJSONSource>
   );
 }
 

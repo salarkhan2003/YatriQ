@@ -1,21 +1,21 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type MapView from 'react-native-maps';
+import type { CameraRef, MapRef } from '@maplibre/maplibre-react-native';
 
 import { useTheme } from '../../theme/ThemeProvider';
 
 /**
- * Floating +/− zoom buttons for any MapView. Works via the camera API so it
- * behaves identically on the home, route and bus maps. When `inline` is true,
- * renders as a flow-positioned stack for combining with other map controls.
+ * Floating +/− zoom buttons for any MapLibre Map/Camera pair.
  */
 export function MapZoomControls({
   mapRef,
+  cameraRef,
   bottomOffset = 24,
   topOffset,
   inline = false,
 }: {
-  mapRef: React.RefObject<MapView | null>;
+  mapRef: React.RefObject<MapRef | null>;
+  cameraRef: React.RefObject<CameraRef | null>;
   bottomOffset?: number;
   topOffset?: number;
   inline?: boolean;
@@ -24,12 +24,13 @@ export function MapZoomControls({
 
   const step = async (delta: number) => {
     const map = mapRef.current;
-    if (!map) return;
+    const camera = cameraRef.current;
+    if (!map || !camera) return;
     try {
-      const camera = await map.getCamera();
-      await map.animateCamera({ ...camera, zoom: Math.max(3, Math.min(21, (camera.zoom ?? 14) + delta)) }, { duration: 220 });
+      const zoom = await map.getZoom();
+      camera.zoomTo(Math.max(3, Math.min(20, zoom + delta)), { duration: 220 });
     } catch {
-      // camera API unavailable on this platform build — ignore
+      // camera API unavailable before map finishes layout — ignore
     }
   };
 

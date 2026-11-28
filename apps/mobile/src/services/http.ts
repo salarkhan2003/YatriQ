@@ -1,8 +1,18 @@
 import { config } from './config';
 
 // Render Free tier sleeps after 15 min idle; cold-start takes ~50 s.
-// Use a generous probe timeout so the first request wakes the dyno.
-const PROBE_TIMEOUT_MS = 55_000;
+// Remote HTTPS hosts get a generous wake-up timeout, while local/LAN hosts
+// fail fast so unreachable dev IPs don't stall the app.
+const REMOTE_PROBE_TIMEOUT_MS = 55_000;
+const LOCAL_PROBE_TIMEOUT_MS = 2_800;
+
+function probeTimeoutFor(origin: string): number {
+  return origin.startsWith('https://') ? REMOTE_PROBE_TIMEOUT_MS : LOCAL_PROBE_TIMEOUT_MS;
+}
+
+function isRetryableHttpError(error: unknown): boolean {
+  return error instanceof HttpError && error.status >= 500;
+}
 
 export class HttpError extends Error {
   readonly status: number;
@@ -72,24 +82,24 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const res = await fetchJsonOnce<T>(
       absoluteUrl(preferred, path),
       init,
-      cachedOrigin ? config.httpTimeoutMs : PROBE_TIMEOUT_MS,
+      cachedOrigin ? config.httpTimeoutMs : probeTimeoutFor(preferred),
     );
     cachedOrigin = preferred;
     return res;
   } catch (error) {
-    if (error instanceof HttpError) throw error;
+    if (error instanceof HttpError && !isRetryableHttpError(error)) throw error;
   }
 
-  // Probe remaining hosts with a short timeout so unreachable subnets fail fast.
+  // Probe remaining hosts so unreachable subnets fail fast while remote hosts can wake.
   const others = origins.filter((o) => o !== preferred);
   for (let i = 0; i < others.length; i += 1) {
     const host = others[i]!;
     try {
-      const result = await fetchJsonOnce<T>(absoluteUrl(host, path), init, PROBE_TIMEOUT_MS);
+      const result = await fetchJsonOnce<T>(absoluteUrl(host, path), init, probeTimeoutFor(host));
       cachedOrigin = host;
       return result;
     } catch (error) {
-      if (error instanceof HttpError) throw error;
+      if (error instanceof HttpError && !isRetryableHttpError(error)) throw error;
       if (i === others.length - 1) throw error;
     }
   }

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import MapView from 'react-native-maps';
+import { Camera, Map as MapLibreMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -9,8 +9,8 @@ import { getTransitSource } from '../../src/services/transit/source';
 import type { NextStop } from '../../src/models/transit';
 import type { VehicleDetail } from '../../src/services/transit/source';
 import { LiveBadge } from '../../src/components/transit/LiveBadge';
-import { BusMarker, StopMarker } from '../../src/components/map/markers';
-import { TRANSIT_MAP_STYLE } from '../../src/components/map/mapStyle';
+import { BusPinsLayer, MapMarkerImages, StopPinsLayer } from '../../src/components/map/markers';
+import { boundsFromPoints, mapStyleFor } from '../../src/components/map/mapStyle';
 import { RouteLine } from '../../src/components/map/RouteLine';
 import { MapZoomControls } from '../../src/components/map/MapZoomControls';
 import { formatEtaCountdown, formatSpeed, headingLabel } from '../../src/lib/geo';
@@ -35,7 +35,8 @@ export default function BusDetailScreen() {
   const theme = useTheme();
   const router = useRouter();
   const topPad = useSafeTop(10);
-  const mapRef = useRef<MapView>(null);
+  const mapRef = useRef<MapRef>(null);
+  const cameraRef = useRef<CameraRef>(null);
   const haptics = useHaptics();
   const { vehicleId } = useLocalSearchParams<{ vehicleId: string }>();
   const source = useMemo(() => getTransitSource(), []);
@@ -82,23 +83,17 @@ export default function BusDetailScreen() {
   }, [source, vehicleId, pollIntervalSec]);
 
   /** Frame the whole trip corridor when the shape is known. */
-  const mapRegion = useMemo(() => {
+  const initialViewState = useMemo(() => {
     if (detail === null) return null;
     if (detail.shape && detail.shape.length > 1) {
-      const lats = detail.shape.map((p) => p[0]);
-      const lons = detail.shape.map((p) => p[1]);
       return {
-        latitude: (Math.min(...lats) + Math.max(...lats)) / 2,
-        longitude: (Math.min(...lons) + Math.max(...lons)) / 2,
-        latitudeDelta: Math.max(0.04, (Math.max(...lats) - Math.min(...lats)) * 1.35),
-        longitudeDelta: Math.max(0.04, (Math.max(...lons) - Math.min(...lons)) * 1.35),
+        bounds: boundsFromPoints(detail.shape),
+        padding: { top: 96, right: 32, bottom: 260, left: 32 },
       };
     }
     return {
-      latitude: detail.vehicle.latitude,
-      longitude: detail.vehicle.longitude,
-      latitudeDelta: 0.045,
-      longitudeDelta: 0.045,
+      center: [detail.vehicle.longitude, detail.vehicle.latitude] as [number, number],
+      zoom: 13.8,
     };
   }, [detail]);
 
@@ -149,49 +144,53 @@ export default function BusDetailScreen() {
     return picked;
   })();
 
+  const stopPinItems = mapStops.map((s, idx) => {
+    const role: 'origin' | 'middle' | 'destination' =
+      s.isOrigin || (idx === 0 && mapStops.length > 1)
+        ? 'origin'
+        : s.isDestination || (idx === mapStops.length - 1 && mapStops.length > 1)
+          ? 'destination'
+          : 'middle';
+    return {
+      stop: {
+        id: s.stopId,
+        name: s.name ?? '',
+        latitude: s.latitude!,
+        longitude: s.longitude!,
+      },
+      role,
+      passed: Boolean(s.passed),
+    };
+  });
+
   return (
     <View style={styles.fill}>
-      <MapView
+      <MapLibreMap
         ref={mapRef}
         style={styles.fill}
-        initialRegion={mapRegion ?? undefined}
-        mapType={mapType}
-        customMapStyle={mapType === 'standard' ? TRANSIT_MAP_STYLE : undefined}
-        showsUserLocation={false}
-        showsCompass={false}
-        toolbarEnabled={false}
+        mapStyle={mapStyleFor(mapType, theme.dark)}
+        compass={false}
+        logo={false}
+        attributionPosition={{ bottom: 8, left: 8 }}
       >
+        {initialViewState ? <Camera ref={cameraRef} initialViewState={initialViewState} /> : null}
+        <MapMarkerImages />
         <RouteLine shape={detail.shape ?? []} color={routeColor} />
-        {mapStops.map((s, idx) => {
-          const role =
-            s.isOrigin || (idx === 0 && mapStops.length > 1)
-              ? 'origin'
-              : s.isDestination || (idx === mapStops.length - 1 && mapStops.length > 1)
-                ? 'destination'
-                : 'middle';
-          return (
-            <StopMarker
-              key={`${s.stopId}-${s.stopSequence}-${idx}`}
-              role={role}
-              passed={Boolean(s.passed)}
-              stop={{ id: s.stopId, name: s.name ?? '', latitude: s.latitude!, longitude: s.longitude! }}
-              onPress={() => {
-                haptics.tap();
-                router.push(`/stop/${s.stopId}`);
-              }}
-            />
-          );
-        })}
-        <BusMarker
-          vehicle={detail.vehicle}
-          color={routeColor}
-          routeCode={detail.route?.shortName}
-          alwaysTrack
-          onPress={() => undefined}
+        <StopPinsLayer
+          idPrefix="bus-stops"
+          stops={stopPinItems}
+          onPress={(stopId) => {
+            haptics.tap();
+            router.push(`/stop/${stopId}`);
+          }}
         />
-      </MapView>
+        <BusPinsLayer
+          idPrefix="bus-vehicle"
+          items={[{ vehicle: detail.vehicle, color: routeColor, selected: true }]}
+        />
+      </MapLibreMap>
 
-      <MapZoomControls mapRef={mapRef} topOffset={120} />
+      <MapZoomControls mapRef={mapRef} cameraRef={cameraRef} topOffset={120} />
 
       <Animated.View entering={FadeInDown.duration(320)} style={[styles.topBar, { paddingTop: topPad }]}>
         <Pressable
@@ -319,10 +318,10 @@ export default function BusDetailScreen() {
             )}
           </View>
           <View style={styles.progressLabels}>
-            <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]} numberOfLines={1}>
+            <Text style={[theme.typography.micro, { color: theme.colors.textMuted, flex: 1, minWidth: 0 }]} numberOfLines={1}>
               {originStop?.name ?? 'Origin'} → {destinationStop?.name ?? detail.trip?.headsign ?? detail.vehicle.routeId}
             </Text>
-            <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>
+            <Text style={[theme.typography.micro, { color: theme.colors.textMuted, flexShrink: 0 }]}>
               {detail.progress !== null ? `${Math.round(detail.progress * 100)}% of route` : 'route position unknown'}
             </Text>
           </View>
@@ -401,7 +400,7 @@ export default function BusDetailScreen() {
                         />
                       )}
                     </View>
-                    <View style={{ flex: 1 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                         <Text
                           style={[

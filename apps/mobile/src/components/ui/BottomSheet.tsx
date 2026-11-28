@@ -9,6 +9,7 @@ export interface BottomSheetProps {
   /** Heights measured as fractions of screen height, ordered bottom→top (e.g. [0.28, 0.55]). */
   snapPoints: number[];
   initialSnap?: number;
+  topInset?: number;
   headerTitle?: string;
   children: (args: { height: number }) => React.ReactNode;
   style?: ViewStyle;
@@ -23,7 +24,7 @@ export interface BottomSheetProps {
  * The children function receives the static height the sheet has at its
  * initial snap (live height is only meaningful inside worklets).
  */
-export function BottomSheet({ snapPoints, initialSnap = 0, headerTitle, children, style }: BottomSheetProps) {
+export function BottomSheet({ snapPoints, initialSnap = 0, topInset = 0, headerTitle, children, style }: BottomSheetProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const screenH = Dimensions.get('window').height;
@@ -53,6 +54,7 @@ export function BottomSheet({ snapPoints, initialSnap = 0, headerTitle, children
     <GorhomBottomSheet
       index={initialSnap}
       snapPoints={snaps}
+      topInset={topInset}
       animateOnMount
       enablePanDownToClose={false}
       enableContentPanningGesture
@@ -63,6 +65,7 @@ export function BottomSheet({ snapPoints, initialSnap = 0, headerTitle, children
         width: 44,
         height: 5,
       }}
+      containerStyle={{ zIndex: 30 }}
       style={style}
     >
       <BottomSheetScrollView

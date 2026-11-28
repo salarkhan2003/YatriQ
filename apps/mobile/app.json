@@ -32,12 +32,7 @@
         "RECEIVE_BOOT_COMPLETED",
         "VIBRATE"
       ],
-      "edgeToEdgeEnabled": true,
-      "config": {
-        "googleMaps": {
-          "apiKey": "YOUR_ANDROID_GOOGLE_MAPS_API_KEY"
-        }
-      }
+      "edgeToEdgeEnabled": true
     },
     "plugins": [
       "expo-router",
@@ -45,6 +40,7 @@
       "expo-splash-screen",
       "expo-location",
       "expo-notifications",
+      "@maplibre/maplibre-react-native",
       "./plugins/withCleartextHttp"
     ],
     "experiments": {

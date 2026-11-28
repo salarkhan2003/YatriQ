@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Dimensions, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import MapView, { type Region } from 'react-native-maps';
+import { Dimensions, Image, Pressable, ScrollView, StyleSheet, Text, View, type NativeSyntheticEvent } from 'react-native';
+import {
+  Camera,
+  Map as MapLibreMap,
+  UserLocation,
+  type CameraRef,
+  type MapRef,
+  type ViewStateChangeEvent,
+} from '@maplibre/maplibre-react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
@@ -18,8 +25,8 @@ import { useRemindersStore } from '../../src/store/reminders';
 import { cancelArrivalReminder, scheduleArrivalReminder } from '../../src/services/notifications';
 import { BottomSheet } from '../../src/components/ui/BottomSheet';
 import { LiveBadge } from '../../src/components/transit/LiveBadge';
-import { BusMarker, StopMarker, distanceFrom } from '../../src/components/map/markers';
-import { TRANSIT_MAP_STYLE } from '../../src/components/map/mapStyle';
+import { BusPinsLayer, MapMarkerImages, StopPinsLayer, distanceFrom } from '../../src/components/map/markers';
+import { mapStyleFor, regionFromViewState, type Region } from '../../src/components/map/mapStyle';
 import { RouteLine } from '../../src/components/map/RouteLine';
 import { MapZoomControls } from '../../src/components/map/MapZoomControls';
 import { DataSourceBadge } from '../../src/components/ui/DataSourceBadge';
@@ -70,7 +77,8 @@ export default function HomeScreen() {
   const topPad = useSafeTop(8);
   const haptics = useHaptics();
   const source = useMemo(() => getTransitSource(), []);
-  const mapRef = useRef<MapView>(null);
+  const mapRef = useRef<MapRef>(null);
+  const cameraRef = useRef<CameraRef>(null);
 
   const pollIntervalSec = useSettingsStore((s) => s.pollIntervalSec);
   const distanceUnit = useSettingsStore((s) => s.distanceUnit);
@@ -147,11 +155,12 @@ export default function HomeScreen() {
   useEffect(() => {
     if (!location.coords) return;
     void fetchStopsAround(location.coords.latitude, location.coords.longitude, true);
-    if (mapRef.current && !userMovedCamera.current) {
-      mapRef.current.animateCamera(
-        { center: { latitude: location.coords.latitude, longitude: location.coords.longitude }, zoom: 13.5 },
-        { duration: 500 },
-      );
+    if (cameraRef.current && !userMovedCamera.current) {
+      cameraRef.current.easeTo({
+        center: [location.coords.longitude, location.coords.latitude],
+        zoom: 13.5,
+        duration: 500,
+      });
     }
   }, [location.coords, fetchStopsAround]);
 
@@ -242,10 +251,11 @@ export default function HomeScreen() {
       haptics.tap();
       setSelectedStopId(null);
       setSelectedVehicleId(vehicle.id);
-      mapRef.current?.animateCamera(
-        { center: { latitude: vehicle.latitude, longitude: vehicle.longitude }, zoom: 14.2 },
-        { duration: 380 },
-      );
+      cameraRef.current?.easeTo({
+        center: [vehicle.longitude, vehicle.latitude],
+        zoom: 14.2,
+        duration: 380,
+      });
     },
     [haptics],
   );
@@ -255,10 +265,11 @@ export default function HomeScreen() {
       haptics.tap();
       setSelectedVehicleId(null);
       setSelectedStopId(stop.id);
-      mapRef.current?.animateCamera(
-        { center: { latitude: stop.latitude, longitude: stop.longitude }, zoom: 14.5 },
-        { duration: 350 },
-      );
+      cameraRef.current?.easeTo({
+        center: [stop.longitude, stop.latitude],
+        zoom: 14.5,
+        duration: 350,
+      });
     },
     [haptics],
   );
@@ -279,9 +290,13 @@ export default function HomeScreen() {
     [router, haptics],
   );
 
-  const onRegionChangeComplete = useCallback(
-    (r: Region) => {
-      userMovedCamera.current = true;
+  const onRegionDidChange = useCallback(
+    (event: NativeSyntheticEvent<ViewStateChangeEvent>) => {
+      const { userInteraction } = event.nativeEvent;
+      if (userInteraction) {
+        userMovedCamera.current = true;
+      }
+      const r = regionFromViewState(event.nativeEvent);
       if (regionTimer.current) clearTimeout(regionTimer.current);
       regionTimer.current = setTimeout(() => {
         setRegion(r);
@@ -376,6 +391,7 @@ export default function HomeScreen() {
 
   const screenH = Dimensions.get('window').height;
   const controlsBottom = Math.round(screenH * 0.4) + 14;
+  const sheetTopInset = topPad + 126;
 
   const cycleMapType = () => {
     haptics.select();
@@ -384,69 +400,109 @@ export default function HomeScreen() {
     setMapType(next);
   };
 
+  const visibleStopMap = useMemo(() => {
+    const map = new Map<string, TransitStop>();
+    for (const s of visibleStops) map.set(s.id, s);
+    return map;
+  }, [visibleStops]);
+
+  const visibleVehicleMap = useMemo(() => {
+    const map = new Map<string, Vehicle>();
+    for (const v of visibleVehicles) map.set(v.id, v);
+    return map;
+  }, [visibleVehicles]);
+
+  const stopPinItems = useMemo(
+    () => visibleStops.map((s) => ({ stop: s, selected: s.id === selectedStopId })),
+    [visibleStops, selectedStopId],
+  );
+
+  const nextStopPinItems = useMemo(
+    () =>
+      (selectedDetail?.nextStops ?? [])
+        .filter((ns) => ns.latitude !== undefined && ns.longitude !== undefined)
+        .slice(0, 6)
+        .map((ns) => ({
+          stop: {
+            id: ns.stopId,
+            name: ns.name ?? ns.stopId,
+            latitude: ns.latitude!,
+            longitude: ns.longitude!,
+          },
+          selected: true,
+        })),
+    [selectedDetail?.nextStops],
+  );
+
+  const busPinItems = useMemo(
+    () =>
+      visibleVehicles.map((v) => ({
+        vehicle: v,
+        color: routeMap.get(v.routeId)?.color ?? palette.mint500,
+        selected: v.id === selectedVehicleId,
+      })),
+    [visibleVehicles, routeMap, selectedVehicleId],
+  );
+
+  const mapStyle = useMemo(() => mapStyleFor(mapType, theme.dark), [mapType, theme.dark]);
+
   return (
     <View style={styles.fill}>
-      <MapView
+      <MapLibreMap
         ref={mapRef}
         style={styles.fill}
-        initialRegion={initialRegion}
-        mapType={mapType}
-        customMapStyle={mapType === 'standard' ? TRANSIT_MAP_STYLE : undefined}
-        showsUserLocation={location.phase === 'granted'}
-        showsMyLocationButton={false}
-        showsCompass={false}
-        toolbarEnabled={false}
-        onPress={() => {
+        mapStyle={mapStyle}
+        compass={false}
+        logo={false}
+        attributionPosition={{ bottom: 8, left: 8 }}
+        onPress={(e) => {
+          if ('features' in e.nativeEvent && e.nativeEvent.features.length > 0) return;
           if (selectedVehicleId) setSelectedVehicleId(null);
           if (selectedStopId) setSelectedStopId(null);
         }}
-        onRegionChangeComplete={onRegionChangeComplete}
+        onRegionDidChange={onRegionDidChange}
       >
+        <Camera
+          ref={cameraRef}
+          initialViewState={{
+            center: [initialRegion.longitude, initialRegion.latitude],
+            zoom: 12.6,
+          }}
+        />
+        <MapMarkerImages />
+        {location.phase === 'granted' ? <UserLocation /> : null}
+
         {/* Selected bus route polyline + upcoming route stops */}
         {selectedDetail?.shape && selectedDetail.shape.length > 1 ? (
           <RouteLine shape={selectedDetail.shape} color={selectedColor} />
         ) : null}
 
-        {visibleStops.map((s, idx) => (
-          <StopMarker
-            key={`stop-${s.id}-${idx}`}
-            stop={s}
-            selected={s.id === selectedStopId}
-            onPress={() => selectStop(s)}
+        <StopPinsLayer
+          idPrefix="home-stops"
+          stops={stopPinItems}
+          onPress={(stopId) => {
+            const stop = visibleStopMap.get(stopId);
+            if (stop) selectStop(stop);
+          }}
+        />
+
+        {nextStopPinItems.length > 0 ? (
+          <StopPinsLayer
+            idPrefix="home-next-stops"
+            stops={nextStopPinItems}
+            onPress={(stopId) => openStop(stopId)}
           />
-        ))}
+        ) : null}
 
-        {selectedDetail?.nextStops
-          ?.filter((ns) => ns.latitude !== undefined && ns.longitude !== undefined)
-          .slice(0, 6)
-          .map((ns, idx) => (
-            <StopMarker
-              key={`next-${ns.stopId}-${ns.stopSequence}-${idx}`}
-              stop={{
-                id: ns.stopId,
-                name: ns.name ?? ns.stopId,
-                latitude: ns.latitude!,
-                longitude: ns.longitude!,
-              }}
-              selected
-              onPress={() => openStop(ns.stopId)}
-            />
-          ))}
-
-        {visibleVehicles.map((v, idx) => {
-          const r = routeMap.get(v.routeId);
-          return (
-            <BusMarker
-              key={`bus-${v.id}-${idx}`}
-              vehicle={v}
-              color={r?.color ?? palette.mint500}
-              routeCode={r?.shortName}
-              selected={v.id === selectedVehicleId}
-              onPress={() => selectBus(v)}
-            />
-          );
-        })}
-      </MapView>
+        <BusPinsLayer
+          idPrefix="home-buses"
+          items={busPinItems}
+          onPress={(vehicleId) => {
+            const vehicle = visibleVehicleMap.get(vehicleId);
+            if (vehicle) selectBus(vehicle);
+          }}
+        />
+      </MapLibreMap>
 
       {/* Subtle top scrim so status bar & header stay legible over any map */}
       <LinearGradient
@@ -486,15 +542,19 @@ export default function HomeScreen() {
           />
         </Pressable>
 
-        <MapZoomControls mapRef={mapRef} inline />
+        <MapZoomControls mapRef={mapRef} cameraRef={cameraRef} inline />
 
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Center on my location"
           onPress={() => {
             haptics.tap();
-            if (location.phase === 'granted' && location.coords && mapRef.current) {
-              mapRef.current.animateCamera({ center: location.coords, zoom: 14 }, { duration: 400 });
+            if (location.phase === 'granted' && location.coords && cameraRef.current) {
+              cameraRef.current.easeTo({
+                center: [location.coords.longitude, location.coords.latitude],
+                zoom: 14,
+                duration: 400,
+              });
             } else {
               void location.request();
             }
@@ -696,7 +756,7 @@ export default function HomeScreen() {
       </Animated.View>
 
       {/* Bottom sheet: selected bus/stop live ETA + nearby buses, stops, routes */}
-      <BottomSheet snapPoints={[0.48, 0.84]} initialSnap={0}>
+      <BottomSheet snapPoints={[0.4, 0.78]} initialSnap={0} topInset={sheetTopInset}>
         {() => (
           <View style={styles.sheetInner}>
             {/* — Selected Bus Live ETA Card — */}
@@ -1469,7 +1529,7 @@ const styles = StyleSheet.create({
     right: 16,
     alignItems: 'center',
     gap: 10,
-    zIndex: 20,
+    zIndex: 10,
   },
   ctrlBtn: {
     width: 44,

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, ScrollView } from 'react-native';
-import MapView from 'react-native-maps';
+import { Camera, Map as MapLibreMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
@@ -11,8 +11,8 @@ import { getTransitSource } from '../../src/services/transit/source';
 import { useFavoritesStore } from '../../src/store/favorites';
 import { useHaptics } from '../../src/hooks/use-haptics';
 import { LiveBadge } from '../../src/components/transit/LiveBadge';
-import { BusMarker, StopMarker } from '../../src/components/map/markers';
-import { TRANSIT_MAP_STYLE } from '../../src/components/map/mapStyle';
+import { BusPinsLayer, MapMarkerImages, StopPinsLayer } from '../../src/components/map/markers';
+import { boundsFromPoints, mapStyleFor } from '../../src/components/map/mapStyle';
 import { RouteLine } from '../../src/components/map/RouteLine';
 import { MapZoomControls } from '../../src/components/map/MapZoomControls';
 import { DataSourceBadge } from '../../src/components/ui/DataSourceBadge';
@@ -28,7 +28,9 @@ export default function RouteDetailScreen() {
   const theme = useTheme();
   const router = useRouter();
   const topPad = useSafeTop(10);
-  const mapRef = useRef<MapView>(null);
+  const mapRef = useRef<MapRef>(null);
+  const cameraRef = useRef<CameraRef>(null);
+  const didFitRef = useRef(false);
   const haptics = useHaptics();
   const { routeId } = useLocalSearchParams<{ routeId: string }>();
   const source = useMemo(() => getTransitSource(), []);
@@ -65,26 +67,50 @@ export default function RouteDetailScreen() {
   }, [source, routeId, pollIntervalSec]);
 
   /** Frame the whole corridor: prefer the road shape, fall back to stops. */
-  const region = useMemo(() => {
+  const corridorBounds = useMemo(() => {
     const pts: [number, number][] =
       detail?.shape && detail.shape.length > 1
         ? detail.shape
         : (detail?.stops ?? []).map((s) => [s.latitude, s.longitude]);
     if (pts.length === 0) return null;
-    const lats = pts.map((p) => p[0]);
-    const lons = pts.map((p) => p[1]);
-    return {
-      latitude: (Math.min(...lats) + Math.max(...lats)) / 2,
-      longitude: (Math.min(...lons) + Math.max(...lons)) / 2,
-      latitudeDelta: Math.max(0.04, (Math.max(...lats) - Math.min(...lats)) * 1.35),
-      longitudeDelta: Math.max(0.04, (Math.max(...lons) - Math.min(...lons)) * 1.35),
-    };
+    return boundsFromPoints(pts);
   }, [detail?.shape, detail?.stops]);
+
+  useEffect(() => {
+    if (!corridorBounds || didFitRef.current || !cameraRef.current) return;
+    try {
+      cameraRef.current.fitBounds(corridorBounds, {
+        padding: { top: 96, right: 32, bottom: 220, left: 32 },
+        duration: 350,
+      });
+      didFitRef.current = true;
+    } catch {
+      // Camera ref not attached until map finishes layout; onDidFinishLoadingMap will retry.
+    }
+  }, [corridorBounds]);
 
   const openVehicle = (vehicle: Vehicle) => {
     haptics.tap();
     router.push(`/bus/${vehicle.id}`);
   };
+
+  const routeColor = detail?.route.color ?? palette.mint500;
+
+  const stopPinItems = useMemo(
+    () => (detail?.stops ?? []).map((s) => ({ stop: s })),
+    [detail?.stops],
+  );
+
+  const busPinItems = useMemo(
+    () => (detail?.vehicles ?? []).map((v) => ({ vehicle: v, color: routeColor })),
+    [detail?.vehicles, routeColor],
+  );
+
+  const vehicleById = useMemo(() => {
+    const map = new Map<string, Vehicle>();
+    for (const v of detail?.vehicles ?? []) map.set(v.id, v);
+    return map;
+  }, [detail?.vehicles]);
 
   if (notFound) {
     return (
@@ -100,37 +126,57 @@ export default function RouteDetailScreen() {
     );
   }
 
-  const routeColor = detail?.route.color ?? palette.mint500;
-
   return (
     <View style={styles.fill}>
-      <MapView
+      <MapLibreMap
         ref={mapRef}
         style={styles.fill}
-        mapType={mapType}
-        customMapStyle={mapType === 'standard' ? TRANSIT_MAP_STYLE : undefined}
-        initialRegion={
-          region ?? {
-            latitude: detail?.stops[0]?.latitude || 16.5062,
-            longitude: detail?.stops[0]?.longitude || 80.648,
-            latitudeDelta: 0.08,
-            longitudeDelta: 0.08,
+        mapStyle={mapStyleFor(mapType, theme.dark)}
+        compass={false}
+        logo={false}
+        attributionPosition={{ bottom: 8, left: 8 }}
+        onDidFinishLoadingMap={() => {
+          if (corridorBounds && !didFitRef.current && cameraRef.current) {
+            try {
+              cameraRef.current.fitBounds(corridorBounds, {
+                padding: { top: 96, right: 32, bottom: 220, left: 32 },
+                duration: 300,
+              });
+              didFitRef.current = true;
+            } catch {
+              // ignore
+            }
           }
-        }
-        showsUserLocation={false}
-        showsCompass={false}
-        toolbarEnabled={false}
+        }}
       >
+        <Camera
+          ref={cameraRef}
+          initialViewState={{
+            center: [
+              detail?.stops[0]?.longitude || 80.648,
+              detail?.stops[0]?.latitude || 16.5062,
+            ],
+            zoom: 12.2,
+          }}
+        />
+        <MapMarkerImages />
         <RouteLine shape={detail?.shape ?? []} color={routeColor} />
-        {detail?.stops.map((s, idx) => (
-          <StopMarker key={`route-stop-${s.id}-${s.sequence}-${idx}`} stop={s} onPress={() => router.push(`/stop/${s.id}`)} />
-        ))}
-        {detail?.vehicles.map((v, idx) => (
-          <BusMarker key={`route-bus-${v.id}-${idx}`} vehicle={v} color={routeColor} onPress={() => openVehicle(v)} />
-        ))}
-      </MapView>
+        <StopPinsLayer
+          idPrefix="route-stops"
+          stops={stopPinItems}
+          onPress={(stopId) => router.push(`/stop/${stopId}`)}
+        />
+        <BusPinsLayer
+          idPrefix="route-buses"
+          items={busPinItems}
+          onPress={(vehicleId) => {
+            const v = vehicleById.get(vehicleId);
+            if (v) openVehicle(v);
+          }}
+        />
+      </MapLibreMap>
 
-      <MapZoomControls mapRef={mapRef} topOffset={120} />
+      <MapZoomControls mapRef={mapRef} cameraRef={cameraRef} topOffset={120} />
 
       <Animated.View entering={FadeInDown.duration(320)} style={[styles.topBar, { paddingTop: topPad }]}>
         <Pressable
@@ -143,7 +189,7 @@ export default function RouteDetailScreen() {
         </Pressable>
         <View style={[styles.routeHeader, { backgroundColor: theme.dark ? 'rgba(16,28,23,0.92)' : 'rgba(255,255,255,0.95)' }]}>
           <View style={[styles.routeBadge, { backgroundColor: routeColor }]} />
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={[theme.typography.heading, { color: theme.colors.text }]}>
               {detail ? detail.route.shortName : routeId}
             </Text>
@@ -206,8 +252,8 @@ export default function RouteDetailScreen() {
                 <View style={[styles.vehicleIcon, { backgroundColor: theme.colors.mintSoft }]}>
                   <Ionicons name="bus" size={17} color={theme.colors.mint} />
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[theme.typography.subheading, { color: theme.colors.text }]}>{v.label}</Text>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[theme.typography.subheading, { color: theme.colors.text }]} numberOfLines={1}>{v.label}</Text>
                   <Text style={[theme.typography.label, { color: theme.colors.textMuted }]} numberOfLines={1}>
                     {v.headsign ?? 'Towards…'} · {v.serviceNumber ?? ''}
                   </Text>
@@ -233,7 +279,7 @@ export default function RouteDetailScreen() {
                   <View style={[styles.stopDot, { borderColor: routeColor }]} />
                   {i < all.length - 1 && <View style={[styles.stopConnect, { backgroundColor: theme.colors.border }]} />}
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={[theme.typography.body, { color: theme.colors.text }]} numberOfLines={1}>
                     {s.name}
                   </Text>

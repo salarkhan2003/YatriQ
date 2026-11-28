@@ -1,30 +1,64 @@
-import React from 'react';
-import { Polyline } from 'react-native-maps';
+import React, { useId, useMemo } from 'react';
+import { GeoJSONSource, Layer } from '@maplibre/maplibre-react-native';
 
 /** [[lat, lon], ...] road geometry from the network map. */
 export type Shape = [number, number][];
 
-/**
- * Highlighted route corridor: soft glow underlay + crisp main stroke,
- * matching the emphasised route style on the reference map.
- */
 function withAlpha(hex: string, alpha: number): string {
   const clean = hex.replace('#', '');
   const n = parseInt(clean.length === 3 ? clean.replace(/./g, (c) => c + c) : clean, 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
+/**
+ * Highlighted route corridor: soft glow underlay + crisp main stroke.
+ */
 export function RouteLine({ shape, color }: { shape: Shape; color: string }) {
+  const rawId = useId();
+  const sourceId = `route-line-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
+  const data = useMemo<GeoJSON.FeatureCollection>(
+    () => ({
+      type: 'FeatureCollection',
+      features:
+        shape.length >= 2
+          ? [
+              {
+                type: 'Feature',
+                properties: {},
+                geometry: {
+                  type: 'LineString',
+                  coordinates: shape.map(([lat, lon]) => [lon, lat]),
+                },
+              },
+            ]
+          : [],
+    }),
+    [shape],
+  );
+
   if (shape.length < 2) return null;
-  const coords = shape.map(([lat, lon]) => ({ latitude: lat, longitude: lon }));
+
   return (
-    <>
-      {/* glow */}
-      <Polyline coordinates={coords} strokeColor={withAlpha(color, 0.3)} strokeWidth={13} lineCap="round" lineJoin="round" />
-      {/* corridor base */}
-      <Polyline coordinates={coords} strokeColor="rgba(11, 21, 18, 0.85)" strokeWidth={8} lineCap="round" lineJoin="round" />
-      {/* main stroke */}
-      <Polyline coordinates={coords} strokeColor={color} strokeWidth={4.5} lineCap="round" lineJoin="round" />
-    </>
+    <GeoJSONSource id={sourceId} data={data}>
+      <Layer
+        id={`${sourceId}-glow`}
+        type="line"
+        paint={{ 'line-color': withAlpha(color, 0.3), 'line-width': 13 }}
+        layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+      />
+      <Layer
+        id={`${sourceId}-base`}
+        type="line"
+        paint={{ 'line-color': 'rgba(11, 21, 18, 0.85)', 'line-width': 8 }}
+        layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+      />
+      <Layer
+        id={`${sourceId}-main`}
+        type="line"
+        paint={{ 'line-color': color, 'line-width': 4.5 }}
+        layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+      />
+    </GeoJSONSource>
   );
 }

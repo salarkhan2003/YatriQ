@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Arrival, StopArrivals } from '../../src/models/transit';
 import { getTransitSource } from '../../src/services/transit/source';
@@ -21,6 +22,7 @@ import { useTheme } from '../../src/theme/ThemeProvider';
 export default function StopDetailScreen() {
   const theme = useTheme();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const topPad = useSafeTop(10);
   const haptics = useHaptics();
   const { stopId } = useLocalSearchParams<{ stopId: string }>();
@@ -67,11 +69,11 @@ export default function StopDetailScreen() {
         >
           <Ionicons name="arrow-back" size={20} color={theme.colors.text} />
         </Pressable>
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={[theme.typography.heading, { color: theme.colors.text }]} numberOfLines={1}>
             {data?.stop.name ?? 'Stop'}
           </Text>
-          <Text style={[theme.typography.label, { color: theme.colors.textMuted }]}>
+          <Text style={[theme.typography.label, { color: theme.colors.textMuted }]} numberOfLines={1}>
             {data?.stop.code ?? stopId}
           </Text>
         </View>
@@ -106,7 +108,12 @@ export default function StopDetailScreen() {
         </Pressable>
       </Animated.View>
 
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} nestedScrollEnabled showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 28 }}
+        nestedScrollEnabled
+        showsVerticalScrollIndicator={false}
+      >
       <View style={styles.noticeWrap}>
         <DataSourceBadge ageSeconds={ageSeconds} fresh={!error} error={error ? new Error() : null} />
       </View>
@@ -153,53 +160,58 @@ export default function StopDetailScreen() {
                   pressed && { opacity: 0.7 },
                 ]}
               >
-                <View style={[styles.routeBadge, { backgroundColor: tintFor(a.routeId) }]}>
-                  <Text style={styles.routeBadgeText}>{serviceLabel(a)}</Text>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[theme.typography.subheading, { color: theme.colors.text }]} numberOfLines={1}>
+                <View style={styles.arrivalTopRow}>
+                  <View style={[styles.routeBadge, { backgroundColor: tintFor(a.routeId) }]}>
+                    <Text style={styles.routeBadgeText} numberOfLines={1}>{serviceLabel(a)}</Text>
+                  </View>
+                  <Text
+                    style={[theme.typography.subheading, styles.arrivalHeadsign, { color: theme.colors.text }]}
+                    numberOfLines={1}
+                  >
                     {a.headsign}
                   </Text>
-                  <Text style={[theme.typography.label, { color: theme.colors.textMuted }]}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={hasReminder ? 'Cancel arrival reminder' : 'Notify me before arrival'}
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      if (hasReminder) {
+                        haptics.tap();
+                        void cancelArrivalReminder(remKey);
+                      } else if (etaEpoch) {
+                        haptics.success();
+                        void scheduleArrivalReminder({
+                          key: remKey,
+                          routeLabel: `Bus ${serviceLabel(a)}`,
+                          stopName: data?.stop.name ?? stopId,
+                          etaEpoch,
+                          targetUrl: a.liveVehicleId ? `/bus/${a.liveVehicleId}` : `/stop/${stopId}`,
+                        });
+                      }
+                    }}
+                    hitSlop={8}
+                    style={[
+                      styles.reminderBtn,
+                      { backgroundColor: hasReminder ? theme.colors.mintSoft : theme.colors.surfaceElevated },
+                    ]}
+                  >
+                    <Ionicons
+                      name={hasReminder ? 'notifications' : 'notifications-outline'}
+                      size={16}
+                      color={hasReminder ? theme.colors.mint : theme.colors.textMuted}
+                    />
+                  </Pressable>
+                </View>
+
+                <View style={styles.arrivalBottomRow}>
+                  <Text
+                    style={[theme.typography.label, styles.arrivalSched, { color: theme.colors.textMuted }]}
+                    numberOfLines={1}
+                  >
                     Scheduled {formatClock(a.scheduled)}
                   </Text>
+                  <EtaCell a={a} theme={theme} />
                 </View>
-                <EtaCell a={a} theme={theme} />
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={hasReminder ? 'Cancel arrival reminder' : 'Notify me before arrival'}
-                  onPress={(e) => {
-                    e.stopPropagation();
-                    if (hasReminder) {
-                      haptics.tap();
-                      void cancelArrivalReminder(remKey);
-                    } else if (etaEpoch) {
-                      haptics.success();
-                      void scheduleArrivalReminder({
-                        key: remKey,
-                        routeLabel: `Bus ${serviceLabel(a)}`,
-                        stopName: data?.stop.name ?? stopId,
-                        etaEpoch,
-                        targetUrl: a.liveVehicleId ? `/bus/${a.liveVehicleId}` : `/stop/${stopId}`,
-                      });
-                    }
-                  }}
-                  hitSlop={8}
-                  style={{
-                    width: 32,
-                    height: 32,
-                    borderRadius: 10,
-                    backgroundColor: hasReminder ? theme.colors.mintSoft : theme.colors.surfaceElevated,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Ionicons
-                    name={hasReminder ? 'notifications' : 'notifications-outline'}
-                    size={16}
-                    color={hasReminder ? theme.colors.mint : theme.colors.textMuted}
-                  />
-                </Pressable>
               </Pressable>
             );
           })
@@ -268,7 +280,6 @@ function EtaCell({ a, theme }: { a: Arrival; theme: ReturnType<typeof useTheme> 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   scroll: { flex: 1 },
-  scrollContent: { paddingBottom: 24 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -293,15 +304,40 @@ const styles = StyleSheet.create({
   },
   boardTitle: { letterSpacing: 1.2 },
   arrivalRow: {
+    gap: 8,
+    paddingVertical: 13,
+  },
+  arrivalTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 10,
+  },
+  arrivalHeadsign: {
+    flex: 1,
+    minWidth: 0,
+  },
+  arrivalBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 12,
-    paddingVertical: 12,
+  },
+  arrivalSched: {
+    flexShrink: 1,
+  },
+  reminderBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   routeBadge: {
     borderRadius: 10,
     paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingVertical: 6,
+    flexShrink: 0,
   },
   routeBadgeText: { color: '#06120C', fontWeight: '800', fontSize: 12 },
   dwell: { textAlign: 'center', marginTop: 18, paddingHorizontal: 40, lineHeight: 16 },
