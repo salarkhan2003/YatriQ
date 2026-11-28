@@ -41,14 +41,16 @@ interface BusLoaderProps {
   /** Square size of the animation in px. */
   size?: number;
   label?: string;
+  /** No wrapper padding — for embedding inside fixed-height slots (buttons). */
+  inline?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
 /** Moving-bus loading state used instead of generic skeletons/spinners. */
-export function BusLoader({ size = 96, label, style }: BusLoaderProps) {
+export function BusLoader({ size = 96, label, inline = false, style }: BusLoaderProps) {
   const theme = useTheme();
   return (
-    <View style={[styles.loader, style]}>
+    <View style={[styles.loader, inline && styles.loaderInline, style]}>
       <LottieView
         source={LOADER_SOURCE}
         autoPlay
@@ -72,5 +74,6 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 12,
   },
+  loaderInline: { paddingVertical: 0, gap: 0 },
   label: { textAlign: 'center' },
 });

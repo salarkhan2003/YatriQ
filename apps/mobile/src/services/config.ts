@@ -24,7 +24,9 @@ function fallbackUrls(): string[] {
 }
 
 export const config = {
-  apiBaseUrl: env('API_BASE_URL') ?? 'http://127.0.0.1:8000',
+  // Shipped default so installs work with zero configuration; EXPO_PUBLIC_API_BASE_URL
+  // can still override it at build time for custom deployments.
+  apiBaseUrl: env('API_BASE_URL') ?? 'https://yatriq-api.onrender.com',
   /** Extra origins probed when the primary fails (emulator/USB/LAN topologies). */
   apiFallbackUrls: fallbackUrls(),
   httpTimeoutMs: Number(env('HTTP_TIMEOUT_MS') ?? 15000),

@@ -1,5 +1,4 @@
 import { config } from './config';
-import { useSettingsStore } from '../store/settings';
 
 // Render Free tier sleeps after 15 min idle; cold-start takes ~50 s.
 // Use a generous probe timeout so the first request wakes the dyno.
@@ -24,10 +23,9 @@ export class NetworkError extends Error {
 
 let cachedOrigin: string | null = null;
 
-/** Ordered list of candidate API origins, with any user override first. */
+/** Ordered list of candidate API origins, with any build-time override first. */
 export function candidateBaseUrls(): string[] {
-  const override = useSettingsStore.getState().apiBaseUrlOverride;
-  return [...new Set([override, config.apiBaseUrl, ...config.apiFallbackUrls].filter((u): u is string => Boolean(u && u.trim())))];
+  return [...new Set([config.apiBaseUrl, ...config.apiFallbackUrls].filter((u): u is string => Boolean(u && u.trim())))];
 }
 
 /** Origin the last successful request used (null until the first success). */
@@ -35,10 +33,6 @@ export function activeBaseUrl(): string | null {
   return cachedOrigin ?? candidateBaseUrls()[0] ?? null;
 }
 
-/** Clear cached active host after changing custom server settings. */
-export function resetActiveBaseUrl(): void {
-  cachedOrigin = null;
-}
 
 function absoluteUrl(base: string, path: string): string {
   if (/^https?:\/\//i.test(path)) return path;

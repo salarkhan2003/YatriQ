@@ -156,7 +156,7 @@ export default function Onboarding() {
                 >
                   {finishing ? (
                     <View style={styles.ctaLoadingRow}>
-                      <BusLoader size={34} />
+                      <BusLoader size={28} inline />
                       <Text style={[styles.getStartedText, styles.ctaLoadingText]}>Starting…</Text>
                     </View>
                   ) : (
@@ -612,6 +612,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 20,
+    overflow: 'hidden',
     borderTopWidth: 1,
     borderTopColor: 'rgba(255,255,255,0.35)',
     borderBottomWidth: 3.5,
@@ -640,6 +641,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
+    overflow: 'hidden',
   },
   ctaLoadingText: { marginLeft: 0 },
   secondaryLink: { alignSelf: 'center', paddingVertical: 6, paddingHorizontal: 12 },

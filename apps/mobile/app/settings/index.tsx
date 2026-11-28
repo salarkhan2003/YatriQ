@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Linking, Modal, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Linking, Modal, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -28,7 +28,7 @@ import {
 } from '../../src/services/notifications';
 import { useHaptics } from '../../src/hooks/use-haptics';
 import { getTransitSource, type FeedStatus } from '../../src/services/transit/source';
-import { activeBaseUrl, resetActiveBaseUrl } from '../../src/services/http';
+import { activeBaseUrl } from '../../src/services/http';
 
 const THEME_OPTIONS: { id: ThemePreference; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
   { id: 'system', label: 'Auto', icon: 'contrast-outline' },
@@ -79,10 +79,8 @@ export default function SettingsScreen() {
   const setShowStaleBuses = useSettingsStore((s) => s.setShowStaleBuses);
   const homeStop = useSettingsStore((s) => s.homeStop);
   const workStop = useSettingsStore((s) => s.workStop);
-  const apiBaseUrlOverride = useSettingsStore((s) => s.apiBaseUrlOverride);
   const setHomeStop = useSettingsStore((s) => s.setHomeStop);
   const setWorkStop = useSettingsStore((s) => s.setWorkStop);
-  const setApiBaseUrlOverride = useSettingsStore((s) => s.setApiBaseUrlOverride);
   const resetDefaults = useSettingsStore((s) => s.resetDefaults);
 
   const clearRecents = useFavoritesStore((s) => s.clearRecents);
@@ -99,11 +97,6 @@ export default function SettingsScreen() {
   const [testSent, setTestSent] = useState<string | null>(null);
   const [resetModalVisible, setResetModalVisible] = useState(false);
   const [resettingApp, setResettingApp] = useState(false);
-  const [serverDraft, setServerDraft] = useState(apiBaseUrlOverride ?? '');
-
-  useEffect(() => {
-    setServerDraft(apiBaseUrlOverride ?? '');
-  }, [apiBaseUrlOverride]);
 
   const languageName = LANGUAGES.find((l) => l.code === language)?.name ?? 'English';
 
@@ -544,51 +537,6 @@ export default function SettingsScreen() {
           <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]} numberOfLines={1}>
             Active server: {activeBaseUrl() ?? 'Probing candidates'}
           </Text>
-
-          <View style={[styles.divider, { backgroundColor: theme.colors.border, marginHorizontal: 0 }]} />
-
-          <View style={{ gap: 8 }}>
-            <Text style={[theme.typography.label, { color: theme.colors.textSecondary }]}>
-              Custom backend URL (for LAN / cloud server)
-            </Text>
-            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-              <TextInput
-                value={serverDraft}
-                onChangeText={setServerDraft}
-                placeholder="http://10.62.152.68:8000"
-                placeholderTextColor={theme.colors.textMuted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                style={[
-                  theme.typography.label,
-                  {
-                    flex: 1,
-                    borderWidth: StyleSheet.hairlineWidth,
-                    borderColor: theme.colors.border,
-                    backgroundColor: theme.colors.surfaceElevated,
-                    color: theme.colors.text,
-                    borderRadius: 12,
-                    paddingHorizontal: 12,
-                    paddingVertical: 9,
-                  },
-                ]}
-              />
-              <Pressable
-                onPress={() => {
-                  haptics.select();
-                  setApiBaseUrlOverride(serverDraft);
-                  resetActiveBaseUrl();
-                  void testConnection();
-                }}
-                style={[styles.testBtn, { backgroundColor: theme.colors.mint, paddingHorizontal: 14, paddingVertical: 10 }]}
-              >
-                <Text style={[theme.typography.micro, { color: theme.colors.onMint, fontWeight: '700' }]}>
-                  Save
-                </Text>
-              </Pressable>
-            </View>
-          </View>
         </View>
 
         <GroupLabel theme={theme}>Legal & Policies</GroupLabel>

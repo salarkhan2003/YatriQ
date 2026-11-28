@@ -38,7 +38,6 @@ interface SettingsState {
   riderName: string;
   homeStop: SavedPlaceStop | null;
   workStop: SavedPlaceStop | null;
-  apiBaseUrlOverride: string | null;
   setTheme: (theme: ThemePreference) => void;
   setLanguage: (language: LanguageCode) => void;
   setHapticsEnabled: (enabled: boolean) => void;
@@ -54,7 +53,6 @@ interface SettingsState {
   setRiderName: (name: string) => void;
   setHomeStop: (stop: SavedPlaceStop | null) => void;
   setWorkStop: (stop: SavedPlaceStop | null) => void;
-  setApiBaseUrlOverride: (url: string | null) => void;
   resetDefaults: () => void;
 }
 
@@ -76,7 +74,6 @@ export const useSettingsStore = create<SettingsState>()(
       riderName: 'Yatriq Rider',
       homeStop: null,
       workStop: null,
-      apiBaseUrlOverride: null,
       setTheme: (theme) => set({ theme }),
       setLanguage: (language) => set({ language }),
       setHapticsEnabled: (hapticsEnabled) => set({ hapticsEnabled }),
@@ -92,8 +89,6 @@ export const useSettingsStore = create<SettingsState>()(
       setRiderName: (riderName) => set({ riderName: riderName.trim() || 'Yatriq Rider' }),
       setHomeStop: (homeStop) => set({ homeStop }),
       setWorkStop: (workStop) => set({ workStop }),
-      setApiBaseUrlOverride: (apiBaseUrlOverride) =>
-        set({ apiBaseUrlOverride: apiBaseUrlOverride?.trim() ? apiBaseUrlOverride.trim().replace(/\/+$/, '') : null }),
       resetDefaults: () =>
         set({
           theme: 'light',
@@ -111,7 +106,6 @@ export const useSettingsStore = create<SettingsState>()(
           riderName: 'Yatriq Rider',
           homeStop: null,
           workStop: null,
-          apiBaseUrlOverride: null,
         }),
     }),
     {
