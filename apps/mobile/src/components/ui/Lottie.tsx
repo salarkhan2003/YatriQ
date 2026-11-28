@@ -8,6 +8,9 @@ import { useTheme } from '../../theme/ThemeProvider';
 
 type LottieSource = React.ComponentProps<typeof LottieView>['source'];
 
+// Android hardware-accelerated rendering clips/ghosts these compositions at
+// small sizes (flickering overlays); software rendering is the documented fix.
+
 /** "Bus Ticket" lottie (assets/Bus Ticket.json) — empty-state artwork. */
 const TICKET_SOURCE = busTicketJson as unknown as LottieSource;
 
@@ -28,6 +31,7 @@ export function BusTicketAnimation({ width, height, style }: BusTicketAnimationP
       source={TICKET_SOURCE}
       autoPlay
       loop
+      renderMode="SOFTWARE"
       style={[{ width, height: height ?? Math.round(width * (551 / 689)) }, style]}
     />
   );
@@ -45,7 +49,13 @@ export function BusLoader({ size = 96, label, style }: BusLoaderProps) {
   const theme = useTheme();
   return (
     <View style={[styles.loader, style]}>
-      <LottieView source={LOADER_SOURCE} autoPlay loop style={{ width: size, height: size }} />
+      <LottieView
+        source={LOADER_SOURCE}
+        autoPlay
+        loop
+        renderMode="SOFTWARE"
+        style={{ width: size, height: size }}
+      />
       {label ? (
         <Text style={[theme.typography.label, styles.label, { color: theme.colors.textMuted }]}>
           {label}

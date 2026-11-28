@@ -8,8 +8,6 @@ import busSelected from '../../../assets/markers/bus-selected.png';
 import busSky from '../../../assets/markers/bus-sky.png';
 import busSlate from '../../../assets/markers/bus-slate.png';
 import busViolet from '../../../assets/markers/bus-violet.png';
-import dirArrowSelected from '../../../assets/markers/dir-arrow-selected.png';
-import dirArrow from '../../../assets/markers/dir-arrow.png';
 import stopDestination from '../../../assets/markers/stop-destination.png';
 import stopHub from '../../../assets/markers/stop-hub.png';
 import stopOrigin from '../../../assets/markers/stop-origin.png';
@@ -45,9 +43,8 @@ function busPinForColor(hex: string, state: Vehicle['state'], isSelected: boolea
 
 /**
  * Live vehicle marker rendered using native high-DPI teardrop PNG assets
- * (`Marker.image`) paired with a flat bearing-rotated direction arrow PNG.
- * Bypassing Fabric View snapshots completely prevents clipped or blank markers
- * on Google Maps Android.
+ * (`Marker.image`). Bypassing Fabric View snapshots completely prevents
+ * clipped or blank markers on Google Maps Android.
  */
 export function BusMarker({
   vehicle,
@@ -66,37 +63,19 @@ export function BusMarker({
 }) {
   const isHighlighted = selected || alwaysTrack;
   const pinImage = busPinForColor(color, vehicle.state, isHighlighted);
-  const bearing = ((vehicle.bearing % 360) + 360) % 360;
 
   return (
-    <>
-      {/* Highlighted directional radar cone & chevron rotated along vehicle heading */}
-      <Marker
-        coordinate={{ latitude: vehicle.latitude, longitude: vehicle.longitude }}
-        image={isHighlighted ? dirArrowSelected : dirArrow}
-        rotation={bearing}
-        flat
-        anchor={{ x: 0.5, y: 0.5 }}
-        zIndex={isHighlighted ? 995 : 22}
-        tracksViewChanges={false}
-        onPress={(e) => {
-          e.stopPropagation?.();
-          onPress?.();
-        }}
-      />
-      {/* Upright teardrop bus pin */}
-      <Marker
-        coordinate={{ latitude: vehicle.latitude, longitude: vehicle.longitude }}
-        image={pinImage}
-        anchor={{ x: 0.5, y: 0.94 }}
-        zIndex={isHighlighted ? 999 : 25}
-        tracksViewChanges={false}
-        onPress={(e) => {
-          e.stopPropagation?.();
-          onPress?.();
-        }}
-      />
-    </>
+    <Marker
+      coordinate={{ latitude: vehicle.latitude, longitude: vehicle.longitude }}
+      image={pinImage}
+      anchor={{ x: 0.5, y: 0.94 }}
+      zIndex={isHighlighted ? 999 : 25}
+      tracksViewChanges={false}
+      onPress={(e) => {
+        e.stopPropagation?.();
+        onPress?.();
+      }}
+    />
   );
 }
 
