@@ -119,13 +119,25 @@ export function tintForRoute(routeId: string): string {
   return ROUTE_TINTS[hash % ROUTE_TINTS.length]!;
 }
 
+/** Upstream feeds sometimes carry dataset housekeeping phrases in names —
+ * strip them so users only ever see human route wording. */
+function cleanRouteText(text: string): string {
+  return text
+    .replace(/from the .{0,40}?community GTFS[^,.]*/gi, '')
+    .replace(/not yet seen in our collection/gi, '')
+    .replace(/GTFS[^,.]*/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^\s*[-–·,]\s*|\s*[-–·,]\s*$/g, '')
+    .trim();
+}
+
 function mapRoute(raw: Record<string, unknown>): TransitRoute {
   const id = String(raw.id ?? raw.route_id ?? '');
   return {
     id,
-    shortName: String(raw.shortName ?? raw.short_name ?? id),
-    longName: String(raw.longName ?? raw.long_name ?? ''),
-    desc: raw.desc ? String(raw.desc) : undefined,
+    shortName: cleanRouteText(String(raw.shortName ?? raw.short_name ?? id)) || id,
+    longName: cleanRouteText(String(raw.longName ?? raw.long_name ?? '')),
+    desc: raw.desc ? cleanRouteText(String(raw.desc)) || undefined : undefined,
     color: tintForRoute(id),
   };
 }

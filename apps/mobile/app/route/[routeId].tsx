@@ -177,9 +177,6 @@ export default function RouteDetailScreen() {
           <Text style={[theme.typography.micro, { color: theme.colors.textMuted, letterSpacing: 1.1 }]}>
             {detail ? `${detail.vehicles.length} BUSES ON ROUTE` : '…'}
           </Text>
-          {detail?.route.desc ? (
-            <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>{detail.route.desc}</Text>
-          ) : null}
         </View>
 
         <ScrollView style={styles.panelScroll} nestedScrollEnabled showsVerticalScrollIndicator={false}>
