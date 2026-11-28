@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import MapView from 'react-native-maps';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { getTransitSource } from '../../src/services/transit/source';
@@ -173,7 +173,7 @@ export default function BusDetailScreen() {
 
       <BottomSheet snapPoints={[0.42, 0.8]} initialSnap={0}>
         {() => (
-        <Animated.View entering={FadeInUp.delay(80).duration(300)} style={styles.panelInner}>
+        <View style={styles.panelInner}>
         <View style={styles.headerRow}>
           <View style={[styles.routeBadge, { backgroundColor: routeColor }]}>
             <Text style={styles.routeBadgeText}>{detail.route?.shortName ?? '—'}</Text>
@@ -257,7 +257,7 @@ export default function BusDetailScreen() {
             ))
           )}
         </View>
-      </Animated.View>
+      </View>
         )}
       </BottomSheet>
     </View>
