@@ -1,7 +1,9 @@
 import { config } from './config';
 import { useSettingsStore } from '../store/settings';
 
-const PROBE_TIMEOUT_MS = 2800;
+// Render Free tier sleeps after 15 min idle; cold-start takes ~50 s.
+// Use a generous probe timeout so the first request wakes the dyno.
+const PROBE_TIMEOUT_MS = 55_000;
 
 export class HttpError extends Error {
   readonly status: number;

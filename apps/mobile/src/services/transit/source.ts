@@ -237,11 +237,36 @@ function mapNextStop(s: Record<string, unknown>): NextStop {
   };
 }
 
+// Render Free tier sleeps after 15 min idle.  Ping /health/live every 10 min
+// so the dyno stays warm while the app is in the foreground.
+const KEEPALIVE_INTERVAL_MS = 10 * 60 * 1000; // 10 min
+
 class LiveTransitSource implements TransitSource {
   readonly id = 'live' as const;
 
   private routesCache: TransitRoute[] | null = null;
   private stopsCache: TransitStop[] | null = null;
+  private keepAliveTimer: ReturnType<typeof setInterval> | null = null;
+
+  constructor() {
+    // Start keep-alive immediately so the first real call always hits a warm dyno.
+    this._startKeepAlive();
+  }
+
+  private _startKeepAlive() {
+    if (this.keepAliveTimer !== null) return;
+    // Fire once right away (wakes the dyno before the user triggers a real call).
+    void this._ping();
+    this.keepAliveTimer = setInterval(() => void this._ping(), KEEPALIVE_INTERVAL_MS);
+  }
+
+  private async _ping() {
+    try {
+      await request<unknown>('/health/live');
+    } catch {
+      // silent — keep-alive failure is not user-visible
+    }
+  }
 
   private async get<T>(path: string): Promise<T> {
     return request<T>(path);

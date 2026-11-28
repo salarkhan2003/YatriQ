@@ -219,6 +219,7 @@ export default function AlertsScreen() {
               ]}
             >
               <Text
+                numberOfLines={1}
                 style={[
                   theme.typography.label,
                   {
@@ -576,6 +577,8 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 13,
     paddingVertical: 7,
+    flexShrink: 0,        // never compress — chip scrolls horizontally
+    alignItems: 'center',
   },
   body: { gap: 18 },
   section: { paddingHorizontal: 20, gap: 8 },
