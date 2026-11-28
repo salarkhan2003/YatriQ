@@ -292,3 +292,98 @@ async def stop_arrivals(ctx: LiveContext, stop_id: str, limit: int = 10) -> dict
         },
         "arrivals": arrivals,
     }
+
+
+async def journey_search(
+    ctx: LiveContext, from_id: str, to_id: str, limit: int = 40
+) -> dict[str, Any]:
+    """Trip options between two stops: live, scheduled and completed today.
+
+    Status per option:
+    - "live":      a vehicle is currently reporting on this trip; the ETA at
+                   the destination comes from the trip-updates prediction when
+                   available, else the scheduled time shifted by the reported
+                   delay.
+    - "scheduled": departs later today; nothing is on the road yet.
+    - "completed": already departed today with no vehicle reporting.
+    """
+    repo = ctx.repo
+    day = service_day()
+    from_stop = await repo.get_stop(from_id)
+    to_stop = await repo.get_stop(to_id)
+    rows = await repo.journey_trips(from_id, to_id, limit)
+
+    if ctx.snapshot:
+        update_by_trip = ctx.snapshot.trip_updates
+        vehicles_by_trip = {v.trip_id: v for v in ctx.snapshot.vehicles if v.trip_id}
+    else:
+        update_by_trip, vehicles_by_trip = {}, {}
+
+    now_epoch = time.time()
+    options: list[dict[str, Any]] = []
+    for row in rows:
+        trip_id = row["trip_id"]
+        dep_epoch = seconds_to_epoch_for_day(row["dep_seconds"], day)
+        arr_epoch = seconds_to_epoch_for_day(row["arr_seconds"], day)
+
+        update = update_by_trip.get(trip_id)
+        prediction_by_seq = (
+            {p.stop_sequence: p for p in update.stop_times} if update else {}
+        )
+        prediction = prediction_by_seq.get(row["to_seq"])
+        delay = prediction.arrival_delay if prediction else None
+        eta = (
+            round(prediction.arrival_time)
+            if prediction and prediction.arrival_time
+            else None
+        )
+
+        vehicle = vehicles_by_trip.get(trip_id)
+        if vehicle:
+            status = "live"
+            if eta is None and delay:
+                eta = round(arr_epoch + delay)
+            vehicle_payload_item = {
+                "id": vehicle.vehicle_id,
+                "label": vehicle.label or vehicle.vehicle_id,
+                "bearing": vehicle.bearing,
+                "speed": vehicle.speed,
+                "latitude": vehicle.latitude,
+                "longitude": vehicle.longitude,
+                "state": vehicle_state(vehicle.timestamp, ctx),
+            }
+        elif dep_epoch < now_epoch - 60:
+            status = "completed"
+            vehicle_payload_item = None
+        else:
+            status = "scheduled"
+            vehicle_payload_item = None
+
+        options.append(
+            {
+                "tripId": trip_id,
+                "routeId": row["route_id"],
+                "routeShortName": row["route_short"],
+                "routeLongName": row["route_long"],
+                "headsign": row["headsign"] or row["short_name"],
+                "serviceNumber": row["short_name"],
+                "depTime": round(dep_epoch),
+                "arrTime": round(arr_epoch),
+                "status": status,
+                "etaAtDest": eta,
+                "delaySeconds": delay,
+                "vehicle": vehicle_payload_item,
+            }
+        )
+
+    return {
+        "fromStop": {
+            "id": from_id,
+            "name": from_stop["name"] if from_stop else from_id,
+        },
+        "toStop": {
+            "id": to_id,
+            "name": to_stop["name"] if to_stop else to_id,
+        },
+        "options": options,
+    }

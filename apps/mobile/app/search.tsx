@@ -116,6 +116,33 @@ export default function SearchScreen() {
         <EmptyState compact title="No matches" message={`Nothing found for “${term.trim()}”. Try a route number or a stop name.`} />
       )}
 
+      {hasResults && stops.length > 0 && (
+        <Animated.View entering={FadeInUp.duration(200)} style={styles.journeyWrap}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Find buses to ${term.trim()}`}
+            onPress={() => {
+              haptics.tap();
+              router.push({
+                pathname: '/journey',
+                params: { toStopId: stops[0]!.id, toName: stops[0]!.name },
+              });
+            }}
+            style={({ pressed }) => [
+              styles.journeyBtn,
+              { backgroundColor: theme.colors.mint, borderColor: theme.colors.border },
+              pressed && { opacity: 0.85 },
+            ]}
+          >
+            <Ionicons name="navigate" size={17} color="#08100C" />
+            <Text style={[theme.typography.subheading, { color: '#08100C', flex: 1 }]} numberOfLines={1}>
+              Find buses to {stops[0]!.name}
+            </Text>
+            <Ionicons name="arrow-forward" size={16} color="#08100C" />
+          </Pressable>
+        </Animated.View>
+      )}
+
       {hasResults && (routes.length > 0 || stops.length > 0) && (
         <Animated.ScrollView
           key={`results-${pathname}`}
@@ -259,4 +286,14 @@ const styles = StyleSheet.create({
   },
   tintDot: { width: 12, height: 12, borderRadius: 6 },
   searching: { textAlign: 'center', marginTop: 30 },
+  journeyWrap: { paddingHorizontal: 18, marginTop: 10 },
+  journeyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+  },
 });

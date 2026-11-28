@@ -272,6 +272,45 @@ class TransitRepository:
             mapping = row.first()
             return dict(mapping._mapping) if mapping else None
 
+    async def journey_trips(
+        self, from_stop: str, to_stop: str, limit: int = 40
+    ) -> list[dict[str, Any]]:
+        """Trips serving both stops in order, with times at each end.
+
+        Joins the two stop_times rows per trip; departure at the origin and
+        arrival at the destination, plus the route identity.
+        """
+        a = stop_times.alias("a")
+        b = stop_times.alias("b")
+        async with self.engine.connect() as connection:
+            query = (
+                select(
+                    a.c.trip_id,
+                    a.c.stop_sequence.label("from_seq"),
+                    a.c.departure_seconds.label("dep_seconds"),
+                    b.c.stop_sequence.label("to_seq"),
+                    b.c.arrival_seconds.label("arr_seconds"),
+                    trips.c.route_id,
+                    trips.c.headsign,
+                    trips.c.short_name,
+                    routes.c.short_name.label("route_short"),
+                    routes.c.long_name.label("route_long"),
+                )
+                .select_from(
+                    a.join(
+                        b,
+                        (b.c.trip_id == a.c.trip_id) & (b.c.stop_sequence > a.c.stop_sequence),
+                    )
+                    .join(trips, trips.c.trip_id == a.c.trip_id)
+                    .join(routes, routes.c.route_id == trips.c.route_id)
+                )
+                .where(a.c.stop_id == from_stop, b.c.stop_id == to_stop)
+                .order_by(a.c.departure_seconds)
+                .limit(limit)
+            )
+            rows = await connection.execute(query)
+            return [dict(r._mapping) for r in rows]
+
     async def route_stops(self, route_id: str, limit: int = 100) -> list[dict[str, Any]]:
         """Ordered stops of the route's most complete trip (its longest run)."""
         async with self.engine.connect() as connection:

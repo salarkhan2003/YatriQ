@@ -45,6 +45,7 @@ function AppStack() {
         <Stack.Screen name="onboarding" options={{ animation: 'fade' }} />
         <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
         <Stack.Screen name="search" options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="journey" options={{ presentation: 'card' }} />
         <Stack.Screen name="settings/index" options={{ presentation: 'card' }} />
         <Stack.Screen name="settings/language" options={{ presentation: 'card' }} />
       </Stack>

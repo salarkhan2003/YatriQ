@@ -126,6 +126,17 @@ async def stop_arrivals(
     return result
 
 
+@router.get("/journey")
+async def journey(
+    from_: str = Query(alias="from", min_length=1, max_length=64),
+    to: str = Query(min_length=1, max_length=64),
+    limit: int = Query(default=40, ge=1, le=60),
+) -> dict[str, Any]:
+    """Trip options between two stops for today: live, scheduled, completed."""
+    box = _require_state()
+    return await live_service.journey_search(box.live, from_, to, limit)
+
+
 @router.get("/vehicles")
 async def vehicles(
     routeId: str | None = Query(default=None, max_length=128),

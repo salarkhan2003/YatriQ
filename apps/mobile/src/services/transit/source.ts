@@ -12,6 +12,32 @@ import { config } from '../config';
 // passed to request() are path-only so the winning base is applied there.
 import { request } from '../http';
 
+export interface JourneyOption {
+  tripId: string;
+  routeId: string;
+  routeShortName: string;
+  routeLongName: string;
+  headsign: string;
+  serviceNumber: string;
+  /** Departure at the origin, epoch seconds. */
+  depTime: number;
+  /** Scheduled arrival at the destination, epoch seconds. */
+  arrTime: number;
+  status: 'live' | 'scheduled' | 'completed';
+  /** Live prediction at the destination (epoch seconds) when known. */
+  etaAtDest: number | null;
+  delaySeconds: number | null;
+  vehicle: {
+    id: string;
+    label: string;
+    bearing: number | null;
+    speed: number | null;
+    latitude: number;
+    longitude: number;
+    state: string;
+  } | null;
+}
+
 export interface TransitSource {
   readonly id: 'live';
   listRoutes(): Promise<TransitRoute[]>;
@@ -23,6 +49,7 @@ export interface TransitSource {
   vehicleDetail(vehicleId: string): Promise<VehicleDetail | null>;
   stopArrivals(stopId: string): Promise<StopArrivals>;
   search(term: string): Promise<{ routes: TransitRoute[]; stops: TransitStop[] }>;
+  journeySearch(fromStopId: string, toStopId: string): Promise<{ fromStop: { id: string; name: string }; toStop: { id: string; name: string }; options: JourneyOption[] }>;
   feedStatus(): Promise<FeedStatus | null>;
 }
 
@@ -84,7 +111,7 @@ export class SourceUnavailableError extends Error {
 const ROUTE_TINTS = ['#3FC98F', '#5BB8E8', '#C9A6F0', '#F0B355', '#F08370', '#6FE3B2', '#8FC7F2'];
 
 /** Deterministic display tint per route id (visual identity only, not data). */
-function tintForRoute(routeId: string): string {
+export function tintForRoute(routeId: string): string {
   let hash = 0;
   for (let i = 0; i < routeId.length; i++) {
     hash = (hash * 31 + routeId.charCodeAt(i)) >>> 0;
@@ -296,6 +323,45 @@ class LiveTransitSource implements TransitSource {
       `/api/v1/search?q=${encodeURIComponent(q)}`,
     );
     return { routes: data.routes.map(mapRoute), stops: data.stops.map(mapStop) };
+  }
+
+  async journeySearch(
+    fromStopId: string,
+    toStopId: string,
+  ): Promise<{ fromStop: { id: string; name: string }; toStop: { id: string; name: string }; options: JourneyOption[] }> {
+    const data = await this.get<{
+      fromStop: { id: string; name: string };
+      toStop: { id: string; name: string };
+      options: Record<string, unknown>[];
+    }>(`/api/v1/journey?from=${encodeURIComponent(fromStopId)}&to=${encodeURIComponent(toStopId)}`);
+    return {
+      fromStop: data.fromStop,
+      toStop: data.toStop,
+      options: (data.options ?? []).map((o) => ({
+        tripId: String(o.tripId ?? ''),
+        routeId: String(o.routeId ?? ''),
+        routeShortName: String(o.routeShortName ?? ''),
+        routeLongName: String(o.routeLongName ?? ''),
+        headsign: String(o.headsign ?? ''),
+        serviceNumber: String(o.serviceNumber ?? ''),
+        depTime: Number(o.depTime ?? 0),
+        arrTime: Number(o.arrTime ?? 0),
+        status: (String(o.status ?? 'scheduled') as JourneyOption['status']) ?? 'scheduled',
+        etaAtDest: o.etaAtDest != null ? Number(o.etaAtDest) : null,
+        delaySeconds: o.delaySeconds != null ? Number(o.delaySeconds) : null,
+        vehicle: o.vehicle
+          ? {
+              id: String((o.vehicle as Record<string, unknown>).id ?? ''),
+              label: String((o.vehicle as Record<string, unknown>).label ?? ''),
+              bearing: (o.vehicle as Record<string, unknown>).bearing != null ? Number((o.vehicle as Record<string, unknown>).bearing) : null,
+              speed: (o.vehicle as Record<string, unknown>).speed != null ? Number((o.vehicle as Record<string, unknown>).speed) : null,
+              latitude: Number((o.vehicle as Record<string, unknown>).latitude ?? 0),
+              longitude: Number((o.vehicle as Record<string, unknown>).longitude ?? 0),
+              state: String((o.vehicle as Record<string, unknown>).state ?? 'live'),
+            }
+          : null,
+      })),
+    };
   }
 
   async feedStatus(): Promise<FeedStatus | null> {

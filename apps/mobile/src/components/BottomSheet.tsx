@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { Dimensions, StyleSheet, Text, type ViewStyle } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import GorhomBottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 
 import { useTheme } from '../theme/ThemeProvider';
@@ -24,6 +25,7 @@ export interface BottomSheetProps {
  */
 export function BottomSheet({ snapPoints, initialSnap = 0, headerTitle, children, style }: BottomSheetProps) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const screenH = Dimensions.get('window').height;
 
   const snaps = useMemo(
@@ -65,7 +67,7 @@ export function BottomSheet({ snapPoints, initialSnap = 0, headerTitle, children
     >
       <BottomSheetScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 40 }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 118 }}
         style={styles.scroll}
         nestedScrollEnabled
       >
