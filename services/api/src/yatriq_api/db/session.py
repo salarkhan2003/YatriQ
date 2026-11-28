@@ -2,7 +2,7 @@ from collections.abc import AsyncIterator
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from yatriq_api.core.config import get_settings
+from yatriq_api.core.config import asyncpg_connect_args, get_settings
 
 settings = get_settings()
 
@@ -11,7 +11,7 @@ engine = create_async_engine(
     pool_pre_ping=True,
     pool_size=5,
     max_overflow=5,
-    connect_args={"timeout": settings.health_check_timeout_seconds},
+    connect_args=asyncpg_connect_args(settings.database_url, settings.health_check_timeout_seconds),
 )
 
 async_session_factory = async_sessionmaker(

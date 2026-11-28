@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +16,46 @@ def _discover_env_file() -> Path | None:
         if candidate.is_file():
             return candidate
     return None
+
+
+def normalize_database_url(raw: str) -> str:
+    """Ensure Postgres URLs use the asyncpg dialect and strip unsupported libpq params."""
+    url = raw.strip()
+    if url.startswith("postgres://"):
+        url = "postgresql+asyncpg://" + url[len("postgres://") :]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+asyncpg://" + url[len("postgresql://") :]
+    elif url.startswith("postgresql+psycopg://"):
+        url = "postgresql+asyncpg://" + url[len("postgresql+psycopg://") :]
+
+    if url.startswith("postgresql+asyncpg://"):
+        parsed = urlparse(url)
+        netloc = parsed.netloc
+        if netloc.count("@") > 1:
+            userinfo, hostport = netloc.rsplit("@", 1)
+            netloc = f"{userinfo.replace('@', '%40')}@{hostport}"
+        query = parse_qs(parsed.query, keep_blank_values=True)
+        query.pop("sslmode", None)
+        query.pop("ssl", None)
+        clean_query = urlencode([(k, v) for k, vals in query.items() for v in vals])
+        url = urlunparse(parsed._replace(netloc=netloc, query=clean_query))
+    return url
+
+
+def asyncpg_connect_args(url: str, timeout_seconds: float | None = None) -> dict[str, Any]:
+    """Return safe asyncpg connect_args for cloud Postgres providers (Supabase/Render)."""
+    if not url.startswith("postgresql+asyncpg://"):
+        return {}
+    args: dict[str, Any] = {}
+    if timeout_seconds is not None:
+        args["timeout"] = timeout_seconds
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if host not in ("", "localhost", "127.0.0.1", "::1"):
+        args["ssl"] = "require"
+    if parsed.port == 6543:
+        args["statement_cache_size"] = 0
+    return args
 
 
 class Settings(BaseSettings):
@@ -35,6 +76,11 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     database_url: str = "postgresql+asyncpg://yatriq:yatriq@127.0.0.1:5432/yatriq"
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _clean_db_url(cls, value: str) -> str:
+        return normalize_database_url(str(value))
     redis_url: str = "redis://127.0.0.1:6379/0"
     health_check_timeout_seconds: float = Field(default=3.0, gt=0, le=30)
 

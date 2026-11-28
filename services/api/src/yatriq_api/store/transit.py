@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import MetaData, delete, func, insert, or_, select, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from yatriq_api.core.config import asyncpg_connect_args, normalize_database_url
 from yatriq_api.feeds.gtfs import GtfsFeed
 from yatriq_api.store.schema import feed_meta, routes, shapes, stop_times, stops, trips
 
@@ -32,7 +33,9 @@ async def try_connect(database_url: str, label: str) -> tuple[Any, str] | None:
     """Create an engine only if the database answers a trivial query."""
     engine = None
     try:
-        engine = create_async_engine(database_url, pool_pre_ping=True)
+        clean_url = normalize_database_url(database_url)
+        connect_args = asyncpg_connect_args(clean_url, 5.0)
+        engine = create_async_engine(clean_url, pool_pre_ping=True, connect_args=connect_args)
         async with engine.connect() as connection:
             await connection.execute(text("SELECT 1"))
         logger.info("Transit store connected via %s", label)

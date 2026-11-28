@@ -342,6 +342,23 @@ async def test_city_search_matches_aliases_and_ranks_bus_stands_first(
     assert gnt_rtc["stops"][0]["category"] == "bus_stand"
 
 
+def test_normalize_database_url_for_supabase_asyncpg() -> None:
+    from yatriq_api.core.config import asyncpg_connect_args, normalize_database_url
+
+    norm = normalize_database_url(
+        "postgresql://postgres:pw@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?sslmode=require"
+    )
+    assert norm == "postgresql+asyncpg://postgres:pw@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres"
+    norm_at = normalize_database_url(
+        "postgresql://postgres:p@ss@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres"
+    )
+    assert norm_at == "postgresql+asyncpg://postgres:p%40ss@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres"
+    args = asyncpg_connect_args(norm, 3.0)
+    assert args["ssl"] == "require"
+    assert args["statement_cache_size"] == 0
+    assert args["timeout"] == 3.0
+
+
 async def test_journey_search_returns_live_upcoming_and_tomorrow(
     repo: TransitRepository,
 ) -> None:
