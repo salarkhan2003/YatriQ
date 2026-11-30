@@ -105,3 +105,16 @@ export interface StopArrivals {
     fresh?: boolean;
   };
 }
+
+export interface FareQuote {
+  amountInr: number;
+  minInr: number;
+  maxInr: number;
+  currency: 'INR';
+  serviceType: string;
+  distanceKm: number;
+  basis: 'stage_slab' | 'per_km_tariff' | 'special_corridor';
+  streeShaktiFree: boolean;
+  isAc: boolean;
+  note: string;
+}

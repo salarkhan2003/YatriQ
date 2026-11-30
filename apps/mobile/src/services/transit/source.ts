@@ -6,7 +6,7 @@
  * There is no synthetic fallback: when the feed is unreachable the UI says
  * so instead of inventing data.
  */
-import type { Arrival, NextStop, StopArrivals, StopCategory, TransitRoute, TransitStop, Vehicle } from '../../models/transit';
+import type { Arrival, FareQuote, NextStop, StopArrivals, StopCategory, TransitRoute, TransitStop, Vehicle } from '../../models/transit';
 import { deduplicateVehicles } from '../../lib/vehicles';
 import { config } from '../config';
 // API origin selection lives in services/http (candidate probing); all URLs
@@ -38,12 +38,14 @@ export interface JourneyOption {
     longitude: number;
     state: string;
   } | null;
+  fare?: FareQuote | null;
 }
 
 export interface TransitSource {
   readonly id: 'live';
   listRoutes(): Promise<TransitRoute[]>;
   routeDetail(routeId: string): Promise<RouteDetail | null>;
+  routeFare(routeId: string, fromStopId?: string, toStopId?: string): Promise<FareQuote | null>;
   listStops(): Promise<TransitStop[]>;
   nearbyStops(latitude: number, longitude: number, limit?: number): Promise<TransitStop[]>;
   listVehicles(): Promise<Vehicle[]>;
@@ -61,6 +63,7 @@ export interface RouteDetail {
   /** Road geometry [[lat, lon], ...] from the GTFS shapes. */
   shape: [number, number][] | null;
   vehicles: Vehicle[];
+  fare?: FareQuote | null;
 }
 
 export interface VehicleDetail {
@@ -75,6 +78,7 @@ export interface VehicleDetail {
   progress: number | null;
   /** Road geometry [[lat, lon], ...] when the trip's shape is known. */
   shape?: [number, number][] | null;
+  fare?: FareQuote | null;
   freshness?: {
     feedTime?: number;
     ageSeconds?: number | null;
@@ -237,6 +241,35 @@ function mapNextStop(s: Record<string, unknown>): NextStop {
   };
 }
 
+function mapFare(raw: unknown): FareQuote | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const f = raw as Record<string, unknown>;
+  const amountInr = Number(f.amountInr ?? 0);
+  if (!Number.isFinite(amountInr) || amountInr <= 0) return null;
+  const minInr = Number(f.minInr ?? amountInr);
+  const maxInr = Number(f.maxInr ?? amountInr);
+  return {
+    amountInr,
+    minInr: Number.isFinite(minInr) ? minInr : amountInr,
+    maxInr: Number.isFinite(maxInr) ? maxInr : amountInr,
+    currency: 'INR',
+    serviceType: String(f.serviceType ?? 'Intercity'),
+    distanceKm: Number(f.distanceKm ?? 0),
+    basis: (String(f.basis ?? 'per_km_tariff') as FareQuote['basis']) ?? 'per_km_tariff',
+    streeShaktiFree: Boolean(f.streeShaktiFree),
+    isAc: Boolean(f.isAc),
+    note: String(f.note ?? ''),
+  };
+}
+
+export function formatFareLabel(fare: FareQuote | null | undefined): string | null {
+  if (!fare) return null;
+  if (fare.minInr !== fare.maxInr) {
+    return `~₹${fare.minInr}–₹${fare.maxInr}`;
+  }
+  return `~₹${fare.amountInr}`;
+}
+
 // Render Free tier sleeps after 15 min idle.  Ping /health/live every 10 min
 // so the dyno stays warm while the app is in the foreground.
 const KEEPALIVE_INTERVAL_MS = 10 * 60 * 1000; // 10 min
@@ -292,13 +325,22 @@ class LiveTransitSource implements TransitSource {
       }));
       const shape = Array.isArray(data.shape) ? (data.shape as [number, number][]) : null;
       const vehicles = ((data.vehicles ?? []) as Record<string, unknown>[]).map((v) => mapVehicle(v));
-      return { route, stops, shape, vehicles };
+      const fare = mapFare(data.fare);
+      return { route, stops, shape, vehicles, fare };
     } catch (error) {
       if (error instanceof Error && 'status' in error && (error as { status?: number }).status === 404) {
         return null;
       }
       throw error;
     }
+  }
+
+  async routeFare(routeId: string, fromStopId?: string, toStopId?: string): Promise<FareQuote | null> {
+    const params = new URLSearchParams({ routeId });
+    if (fromStopId) params.set('fromStopId', fromStopId);
+    if (toStopId) params.set('toStopId', toStopId);
+    const data = await this.get<Record<string, unknown>>(`/api/v1/fares?${params.toString()}`);
+    return mapFare(data.fare);
   }
 
   async listStops(): Promise<TransitStop[]> {
@@ -355,6 +397,7 @@ class LiveTransitSource implements TransitSource {
         currentLocationName: data.currentLocationName ? String(data.currentLocationName) : null,
         progress: data.progress !== undefined && data.progress !== null ? Number(data.progress) : null,
         shape: Array.isArray(data.shape) ? (data.shape as [number, number][]) : null,
+        fare: mapFare(data.fare),
         freshness: (data.freshness ?? undefined) as VehicleDetail['freshness'],
       };
     } catch (error) {
@@ -422,6 +465,7 @@ class LiveTransitSource implements TransitSource {
               state: String((o.vehicle as Record<string, unknown>).state ?? 'live'),
             }
           : null,
+        fare: mapFare(o.fare),
       })),
     };
   }

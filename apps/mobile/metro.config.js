@@ -19,4 +19,25 @@ config.resolver.nodeModulesPaths = [
 
 config.resolver.disableHierarchicalLookup = true;
 
+// Limit Metro's jest-worker pool on 7-8 GB Windows machines so bundling does
+// not spawn 11+ Node workers and hit V8 out-of-memory errors.
+config.maxWorkers = 2;
+
+// Exclude Gradle/Android build outputs and local Python/cache directories from
+// Metro's file watcher so Windows FallbackWatcher does not fail on deep or
+// transient build paths inside node_modules or apps/mobile/android.
+const existingBlockList = Array.isArray(config.resolver.blockList)
+  ? config.resolver.blockList
+  : config.resolver.blockList
+    ? [config.resolver.blockList]
+    : [];
+
+config.resolver.blockList = [
+  ...existingBlockList,
+  /[/\\]android[/\\](?:\.gradle|\.kotlin|build|app[/\\]build)[/\\].*/,
+  /[/\\]expo-gradle-plugin[/\\].*[/\\]build[/\\].*/,
+  /[/\\]\.gradle[/\\].*/,
+  /[/\\](?:\.venv|\.uv-cache|\.uv-cache2|var)[/\\].*/,
+];
+
 module.exports = config;

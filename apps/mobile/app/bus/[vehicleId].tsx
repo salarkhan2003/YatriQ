@@ -5,7 +5,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
-import { getTransitSource } from '../../src/services/transit/source';
+import { formatFareLabel, getTransitSource } from '../../src/services/transit/source';
 import type { NextStop } from '../../src/models/transit';
 import type { VehicleDetail } from '../../src/services/transit/source';
 import { LiveBadge } from '../../src/components/transit/LiveBadge';
@@ -241,6 +241,11 @@ export default function BusDetailScreen() {
                 ? ` · ${formatSpeed(detail.vehicle.speed, distanceUnit)}`
                 : ''}
             </Text>
+            {detail.fare ? (
+              <Text style={[theme.typography.micro, { color: theme.colors.textSecondary }]} numberOfLines={1}>
+                Est. full route fare: {formatFareLabel(detail.fare)} ({detail.fare.note})
+              </Text>
+            ) : null}
           </View>
           <LiveBadge state={detail.vehicle.state} />
         </View>

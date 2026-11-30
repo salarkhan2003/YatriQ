@@ -8,8 +8,10 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 
 from yatriq_api.feeds import live as live_service
+from yatriq_api.feeds.fares import calculate_fare, haversine_m, polyline_length_m
 from yatriq_api.feeds.live import NO_ALERTS_NOTICE
 from yatriq_api.state import freshness_payload
+from yatriq_api.store.transit import project_onto_polyline
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -43,8 +45,23 @@ async def route_detail(route_id: str) -> dict[str, Any]:
     stops = await box.repo.route_stops(route_id)
     shape = await box.repo.route_shape(route_id)
     vehicles = await live_service.vehicle_payload(box.live, route_id=route_id, limit=100)
+    dist_m = await box.repo.route_length_m(route_id)
+    if dist_m <= 0 and shape:
+        dist_m = polyline_length_m(shape)
+    if dist_m <= 0 and len(stops) >= 2:
+        dist_m = (
+            haversine_m(stops[0]["lat"], stops[0]["lon"], stops[-1]["lat"], stops[-1]["lon"]) * 1.25
+        )
+    fare = calculate_fare(
+        distance_m=dist_m,
+        route_desc=route.get("route_desc"),
+        route_long_name=route.get("long_name"),
+        from_name=stops[0]["name"] if stops else None,
+        to_name=stops[-1]["name"] if stops else None,
+    )
     return {
         "route": {**route, "desc": route.get("route_desc")},
+        "fare": fare,
         "stops": [
             {
                 "id": s["stop_id"],
@@ -187,6 +204,60 @@ async def search(
             for s in result["stops"]
         ],
     }
+
+
+@router.get("/fares")
+async def route_fare(
+    routeId: str = Query(min_length=1, max_length=128),
+    fromStopId: str | None = Query(default=None, max_length=64),
+    toStopId: str | None = Query(default=None, max_length=64),
+) -> dict[str, Any]:
+    """Calculate the APSRTC fare for a route or a stop-to-stop segment along it."""
+    box = _require_state()
+    route = await box.repo.get_route(routeId)
+    if route is None:
+        raise HTTPException(status_code=404, detail="Route not found")
+
+    from_name: str | None = None
+    to_name: str | None = None
+    dist_m = 0.0
+
+    if fromStopId and toStopId:
+        from_stop = await box.repo.get_stop(fromStopId)
+        to_stop = await box.repo.get_stop(toStopId)
+        if from_stop is None or to_stop is None:
+            raise HTTPException(status_code=404, detail="Stop not found")
+        from_name = from_stop["name"]
+        to_name = to_stop["name"]
+        shape = await box.repo.route_shape(routeId)
+        if shape and len(shape) >= 2:
+            total_len = polyline_length_m(shape)
+            f_from, _ = project_onto_polyline(shape, from_stop["lat"], from_stop["lon"])
+            f_to, _ = project_onto_polyline(shape, to_stop["lat"], to_stop["lon"])
+            if f_to > f_from and total_len > 0:
+                dist_m = max(500.0, total_len * (f_to - f_from))
+        if dist_m <= 0:
+            dist_m = (
+                haversine_m(
+                    from_stop["lat"], from_stop["lon"], to_stop["lat"], to_stop["lon"]
+                )
+                * 1.25
+            )
+    else:
+        dist_m = await box.repo.route_length_m(routeId)
+        if dist_m <= 0:
+            shape = await box.repo.route_shape(routeId)
+            if shape:
+                dist_m = polyline_length_m(shape)
+
+    fare = calculate_fare(
+        distance_m=dist_m,
+        route_desc=route.get("route_desc"),
+        route_long_name=route.get("long_name"),
+        from_name=from_name,
+        to_name=to_name,
+    )
+    return {"routeId": routeId, "fare": fare}
 
 
 @router.get("/alerts")

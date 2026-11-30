@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { TransitStop } from '../../src/models/transit';
 import type { JourneyOption } from '../../src/services/transit/source';
-import { getTransitSource, tintForRoute } from '../../src/services/transit/source';
+import { formatFareLabel, getTransitSource, tintForRoute } from '../../src/services/transit/source';
 import { EmptyState } from '../../src/components/ui/EmptyState';
 import { BusLoader } from '../../src/components/ui/Lottie';
 import { useSafeTop } from '../../src/components/ui/Screen';
@@ -526,6 +526,9 @@ export default function JourneyScreen() {
                 onPress={(o) => router.push(`/route/${o.routeId}`)}
               />
             )}
+            <Text style={[theme.typography.micro, { color: theme.colors.textMuted, paddingHorizontal: 4, paddingBottom: 8 }]}>
+              Estimated APSRTC fares based on distance & service class. Confirm exact ticket price with the conductor or at apsrtconline.in.
+            </Text>
           </Animated.View>
         )}
       </ScrollView>
@@ -559,6 +562,7 @@ function Group({
         {items.map((o, i) => {
           const destEta = o.etaAtDest ?? o.arrTime;
           const isTomorrow = o.serviceDay === 'tomorrow';
+          const fareLabel = formatFareLabel(o.fare);
           return (
             <Pressable
               key={`${o.tripId}-${o.depTime}-${i}`}
@@ -581,26 +585,41 @@ function Group({
                   Dep {fmtClock(o.depTime)} · ETA {fmtClock(destEta)}
                   {o.status === 'live' ? ` (${formatEtaCountdown(destEta)})` : ''}
                 </Text>
+                {o.fare ? (
+                  <Text style={[theme.typography.micro, { color: theme.colors.textSecondary }]} numberOfLines={1}>
+                    {o.fare.serviceType} · {o.fare.distanceKm} km
+                    {o.fare.streeShaktiFree ? ' · Stree Shakti Free' : ''}
+                  </Text>
+                ) : null}
                 {o.status === 'live' && toName ? (
                   <Text style={[theme.typography.micro, { color: theme.colors.mint }]} numberOfLines={1}>
                     Live ETA at {toName}: {fmtClock(destEta)}
                   </Text>
                 ) : null}
               </View>
-              {o.status === 'live' ? (
-                <View style={[styles.statusChip, { backgroundColor: theme.colors.mintSoft }]}>
-                  <View style={styles.liveDot} />
-                  <Text style={[theme.typography.micro, { color: theme.colors.mint }]}>LIVE</Text>
-                </View>
-              ) : o.status === 'scheduled' ? (
-                <View style={[styles.statusChip, { backgroundColor: theme.colors.surfacePressed }]}>
-                  <Text style={[theme.typography.micro, { color: isTomorrow ? theme.colors.violet : theme.colors.textSecondary }]}>
-                    {isTomorrow ? 'TOMORROW' : formatEtaCountdown(o.depTime)}
-                  </Text>
-                </View>
-              ) : (
-                <Ionicons name="checkmark-done" size={16} color={theme.colors.textMuted} />
-              )}
+              <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                {fareLabel ? (
+                  <View style={[styles.statusChip, { backgroundColor: theme.colors.mintSoft }]}>
+                    <Text style={[theme.typography.micro, { color: theme.colors.mint, fontWeight: '700' }]}>
+                      {fareLabel}
+                    </Text>
+                  </View>
+                ) : null}
+                {o.status === 'live' ? (
+                  <View style={[styles.statusChip, { backgroundColor: theme.colors.mintSoft }]}>
+                    <View style={styles.liveDot} />
+                    <Text style={[theme.typography.micro, { color: theme.colors.mint }]}>LIVE</Text>
+                  </View>
+                ) : o.status === 'scheduled' ? (
+                  <View style={[styles.statusChip, { backgroundColor: theme.colors.surfacePressed }]}>
+                    <Text style={[theme.typography.micro, { color: isTomorrow ? theme.colors.violet : theme.colors.textSecondary }]}>
+                      {isTomorrow ? 'TOMORROW' : formatEtaCountdown(o.depTime)}
+                    </Text>
+                  </View>
+                ) : (
+                  <Ionicons name="checkmark-done" size={16} color={theme.colors.textMuted} />
+                )}
+              </View>
             </Pressable>
           );
         })}

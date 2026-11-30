@@ -347,8 +347,10 @@ class TransitRepository:
                     trips.c.service_id,
                     trips.c.headsign,
                     trips.c.short_name,
+                    trips.c.shape_id,
                     routes.c.short_name.label("route_short"),
                     routes.c.long_name.label("route_long"),
+                    routes.c.route_desc.label("route_desc"),
                 )
                 .select_from(
                     a.join(
@@ -406,6 +408,17 @@ class TransitRepository:
             )
             value = row.scalar()
             return json.loads(value) if value else None
+
+    async def route_length_m(self, route_id: str) -> float:
+        async with self.engine.connect() as connection:
+            row = await connection.execute(
+                select(shapes.c.length_m)
+                .where(shapes.c.route_id == route_id)
+                .order_by(shapes.c.point_count.desc())
+                .limit(1)
+            )
+            value = row.scalar()
+            return float(value) if value else 0.0
 
     async def trip_info(self, trip_id: str) -> dict[str, Any] | None:
         if self._trip_info_cache is None:

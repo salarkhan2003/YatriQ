@@ -7,7 +7,7 @@ import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 
 import type { Vehicle } from '../../src/models/transit';
 import type { RouteDetail } from '../../src/services/transit/source';
-import { getTransitSource } from '../../src/services/transit/source';
+import { formatFareLabel, getTransitSource } from '../../src/services/transit/source';
 import { useFavoritesStore } from '../../src/store/favorites';
 import { useHaptics } from '../../src/hooks/use-haptics';
 import { LiveBadge } from '../../src/components/transit/LiveBadge';
@@ -226,9 +226,27 @@ export default function RouteDetailScreen() {
         style={[styles.panel, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border, ...theme.shadow.sheet }]}
       >
         <View style={styles.panelHead}>
-          <Text style={[theme.typography.micro, { color: theme.colors.textMuted, letterSpacing: 1.1 }]}>
-            {detail ? `${detail.vehicles.length} BUSES ON ROUTE` : '…'}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <Text style={[theme.typography.micro, { color: theme.colors.textMuted, letterSpacing: 1.1 }]}>
+              {detail ? `${detail.vehicles.length} BUSES ON ROUTE` : '…'}
+            </Text>
+            {detail?.fare ? (
+              <View style={{ backgroundColor: theme.colors.mintSoft, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 }}>
+                <Text style={[theme.typography.micro, { color: theme.colors.mint, fontWeight: '700' }]}>
+                  {formatFareLabel(detail.fare)} · {detail.fare.serviceType} ({detail.fare.distanceKm} km)
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          {detail?.fare?.streeShaktiFree ? (
+            <Text style={[theme.typography.micro, { color: theme.colors.textMuted, marginTop: 4 }]}>
+              Stree Shakti: Free for eligible women passengers · Est. fare; confirm at counter or apsrtconline.in
+            </Text>
+          ) : detail?.fare ? (
+            <Text style={[theme.typography.micro, { color: theme.colors.textMuted, marginTop: 4 }]}>
+              Estimated APSRTC fare; confirm exact ticket price at counter or apsrtconline.in.
+            </Text>
+          ) : null}
         </View>
 
         <ScrollView style={styles.panelScroll} nestedScrollEnabled showsVerticalScrollIndicator={false}>
