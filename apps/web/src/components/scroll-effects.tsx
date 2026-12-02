@@ -140,8 +140,8 @@ export function Reveal({
     <div
       ref={ref}
       className={cn(
-        "transition-all duration-700 ease-out will-change-transform",
-        visible ? "translate-x-0 translate-y-0 scale-100 opacity-100" : `opacity-0 ${hiddenTransform}`,
+        "transition-all duration-700 ease-out",
+        visible ? "opacity-100" : `will-change-transform opacity-0 ${hiddenTransform}`,
         className,
       )}
       style={{ transitionDelay: `${delayMs}ms` }}

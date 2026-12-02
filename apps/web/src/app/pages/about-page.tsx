@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { AlertTriangle, ArrowLeft, Info, Scale, User } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Calculator, Info, Scale, User } from "lucide-react";
 
 import { ApkDownloadAction } from "@/components/launch-showcase";
 import { Reveal } from "@/components/scroll-effects";
@@ -9,7 +9,7 @@ const DISCLOSURES = [
   {
     icon: User,
     title: "Independent Individual Developer Project",
-    body: "Yatriq is designed, built, and maintained independently by an individual developer as a free commuter convenience utility. It is not a corporate product or a government service portal.",
+    body: "Yatriq is designed, built, and maintained independently by an individual developer as a free commuter convenience utility. It is not a corporate product or an official public transport portal.",
   },
   {
     icon: Scale,
@@ -17,14 +17,19 @@ const DISCLOSURES = [
     body: "Yatriq has no affiliation, partnership, sponsorship, licensing arrangement, or official endorsement with the Andhra Pradesh State Road Transport Corporation (APSRTC) or any state transport authority. All service categories, route designations, and trademarks belong strictly to their respective owners and appear solely for commuter reference.",
   },
   {
+    icon: Calculator,
+    title: "How Fare Estimates in the App Are Derived (Not Official APSRTC Fares)",
+    body: "Any approximate fare indicators shown inside the Yatriq mobile app are NOT provided by APSRTC and are NOT fetched from an official ticketing or reservation API. Instead, the app calculates rough estimates mathematically using publicly referenced per-kilometer slab guidelines for each bus service category multiplied by estimated road/route distance between stops (with standard minimum-fare rounding and ghat-section adjustments where applicable). Actual counter or online ticket prices charged by APSRTC may differ due to official fare stages, highway tolls, festive revisions, concessions, or operational surcharges.",
+  },
+  {
     icon: Info,
     title: "Source Data & Status Transparency",
-    body: "Displayed schedules, stand directories, and vehicle positions rely on publicly accessible open transit feeds and reference timetables. Active telemetry updates and timetable-derived estimates are labeled differently based on upstream feed availability; service alerts or disruptions not published upstream may not appear in real time.",
+    body: "Displayed schedules, stand directories, and vehicle positions rely on publicly accessible open transit feeds and reference timetables. Live bus updates and timetable-derived estimates are labeled differently based on upstream availability; service alerts or disruptions not published upstream may not appear in real time.",
   },
   {
     icon: AlertTriangle,
     title: "Informational Use Only — No Warranty or Liability",
-    body: "All transit information is provided strictly on an 'as-is' and 'as-available' basis without warranties of completeness, punctuality, seat availability, or uninterrupted access. Yatriq does not issue tickets or process bookings. The developer accepts no liability for missed buses, route diversions, schedule changes, or travel decisions made using the app. Always confirm critical departures at official bus stands.",
+    body: "All transit and fare estimate information is provided strictly on an 'as-is' and 'as-available' basis without warranties of completeness, punctuality, seat availability, or tariff accuracy. Yatriq does not issue tickets or process bookings. The developer accepts no liability for missed buses, fare differences, route diversions, schedule changes, or travel decisions made using the app. Always confirm exact ticket prices and departures at official bus stands or conductors.",
   },
 ];
 
