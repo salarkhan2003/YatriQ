@@ -1,118 +1,96 @@
-import { Check, CircleDashed, ExternalLink } from "lucide-react";
+import { Link } from "react-router-dom";
+import { AlertTriangle, ArrowLeft, Info, Scale, User } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ApkDownloadAction } from "@/components/launch-showcase";
+import { Reveal } from "@/components/scroll-effects";
 import { usePageTitle } from "@/hooks/use-page-title";
-import { apiBaseUrl } from "@/lib/api";
 
-const included = [
-  "Android app (Expo SDK 54 + MapLibre GL) with live bus tracking & arrival reminders",
-  "APSRTC open-data GTFS static & GTFS-Realtime feed integration (reclaim.city, ODbL 1.0)",
-  "14-tier APSRTC fare calculator with distance slabs, Stree Shakti eligibility & Ghat rules",
-  "Smart journey planner with co-located bus stand matching across 5,095+ routes",
-  "FastAPI backend with PostgreSQL/PostGIS & SQLite fallback + Redis caching",
-  "Yatriq web app with Light/Dark theme, fare overview & direct APK download",
-] as const;
-
-const notes = [
-  "Fares are estimated from published APSRTC per-km tariffs & road distances (no live booking API)",
-  "Arrival predictions use upstream GTFS-RT updates; fallback estimates are clearly labelled",
-  "Service alerts are not published by the current upstream feed and are reported honestly",
-  "Yatriq is an informational aid and does not issue tickets or guarantee seat availability",
-] as const;
-
-const stack = [
-  ["Mobile", "React Native 0.81, Expo SDK 54, TypeScript, MapLibre GL Native, Zustand"],
-  ["Web", "React 19, TypeScript, Vite, Tailwind CSS, shadcn/ui, HTML5 Canvas"],
-  ["API", "Python 3.12+, FastAPI, Pydantic Settings, async SQLAlchemy, Alembic"],
-  ["Data", "PostgreSQL + PostGIS (canonical), Redis (cache), SQLite fallback"],
-  ["Transit", "GTFS Static (5,095 routes, 11,156 stops) + GTFS-Realtime protobuf"],
-] as const;
+const DISCLOSURES = [
+  {
+    icon: User,
+    title: "Independent Individual Developer Project",
+    body: "Yatriq is designed, built, and maintained independently by an individual developer as a free commuter convenience utility. It is not a corporate product or a government service portal.",
+  },
+  {
+    icon: Scale,
+    title: "No Partnership or Affiliation with APSRTC",
+    body: "Yatriq has no affiliation, partnership, sponsorship, licensing arrangement, or official endorsement with the Andhra Pradesh State Road Transport Corporation (APSRTC) or any state transport authority. All service categories, route designations, and trademarks belong strictly to their respective owners and appear solely for commuter reference.",
+  },
+  {
+    icon: Info,
+    title: "Source Data & Status Transparency",
+    body: "Displayed schedules, stand directories, and vehicle positions rely on publicly accessible open transit feeds and reference timetables. Active telemetry updates and timetable-derived estimates are labeled differently based on upstream feed availability; service alerts or disruptions not published upstream may not appear in real time.",
+  },
+  {
+    icon: AlertTriangle,
+    title: "Informational Use Only — No Warranty or Liability",
+    body: "All transit information is provided strictly on an 'as-is' and 'as-available' basis without warranties of completeness, punctuality, seat availability, or uninterrupted access. Yatriq does not issue tickets or process bookings. The developer accepts no liability for missed buses, route diversions, schedule changes, or travel decisions made using the app. Always confirm critical departures at official bus stands.",
+  },
+];
 
 export function AboutPage() {
-  usePageTitle("About Yatriq");
+  usePageTitle("About & Legal Notice — Yatriq");
 
   return (
-    <div className="container max-w-5xl py-12 lg:py-16">
-      <div className="max-w-3xl">
-        <Badge variant="outline">Overview</Badge>
-        <h1 className="mt-4 text-3xl font-semibold tracking-tight sm:text-4xl">
+    <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:py-16">
+      <Reveal>
+        <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-semibold text-muted-foreground">
+          <span>About &amp; Legal Notice</span>
+        </div>
+
+        <h1 className="mt-4 font-display text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
           About Yatriq
         </h1>
-        <p className="mt-4 text-base leading-7 text-muted-foreground">
-          Yatriq brings live APSRTC bus tracking, stop arrival boards, journey planning, and
-          transparent fare estimates across Andhra Pradesh into one fast, open-data powered
-          Android and web platform.
+
+        <p className="mt-4 max-w-2xl text-base leading-relaxed text-muted-foreground">
+          Yatriq is an independent Android commuter companion created by an individual developer to
+          make public bus routes, bus stand lookups, and service tiers easier to read on the go.
         </p>
+      </Reveal>
+
+      <div className="mt-10 grid gap-5">
+        {DISCLOSURES.map((section, idx) => {
+          const Icon = section.icon;
+          return (
+            <Reveal key={section.title} delayMs={idx * 60}>
+              <section className="rounded-2xl border border-border bg-card p-6">
+                <div className="flex items-start gap-4">
+                  <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-background text-[#D94E28] dark:text-[#F0643C]">
+                    <Icon className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-foreground">
+                      {section.title}
+                    </h2>
+                    <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                      {section.body}
+                    </p>
+                  </div>
+                </div>
+              </section>
+            </Reveal>
+          );
+        })}
       </div>
 
-      <div className="mt-10 grid gap-6 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Check className="size-4 text-success" aria-hidden="true" />
-              What is included
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {included.map((item) => (
-              <p key={item} className="flex gap-2 text-sm leading-6 text-muted-foreground">
-                <Check className="mt-1 size-3 shrink-0 text-success" aria-hidden="true" />
-                {item}
-              </p>
-            ))}
-          </CardContent>
-        </Card>
-
-        <Card className="border-warning/30">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <CircleDashed className="size-4 text-warning" aria-hidden="true" />
-              Honesty &amp; data notes
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {notes.map((item) => (
-              <p key={item} className="flex gap-2 text-sm leading-6 text-muted-foreground">
-                <CircleDashed
-                  className="mt-1 size-3 shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                {item}
-              </p>
-            ))}
-          </CardContent>
-        </Card>
-      </div>
-
-      <Card className="mt-6">
-        <CardHeader>
-          <CardTitle className="text-base">Stack</CardTitle>
-        </CardHeader>
-        <CardContent className="divide-y pt-0">
-          {stack.map(([area, detail]) => (
-            <div key={area} className="grid gap-1 py-3 sm:grid-cols-[120px_1fr]">
-              <span className="text-sm font-medium">{area}</span>
-              <span className="text-sm text-muted-foreground">{detail}</span>
-            </div>
-          ))}
-        </CardContent>
-      </Card>
-
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-secondary/30 p-5 text-sm">
-        <p className="text-muted-foreground">
-          Setup and architecture details live in the repository README and <code>docs/</code>.
-        </p>
-        <a
-          href={`${apiBaseUrl}/health/ready`}
-          className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-          target="_blank"
-          rel="noreferrer"
-        >
-          Inspect API health
-          <ExternalLink className="size-3" aria-hidden="true" />
-        </a>
-      </div>
+      <Reveal delayMs={260}>
+        <div className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-card p-6">
+          <p className="max-w-lg text-xs leading-relaxed text-muted-foreground">
+            Privacy note: browsing routes, stops, and saved bus stands requires no account
+            creation. Saved preferences remain stored locally on your device.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-2 rounded-xl border border-border bg-background px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to Overview</span>
+            </Link>
+            <ApkDownloadAction label="Download APK" size="md" />
+          </div>
+        </div>
+      </Reveal>
     </div>
   );
 }

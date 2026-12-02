@@ -4,9 +4,9 @@ import {
   Bookmark,
   Bus,
   Compass,
-  IndianRupee,
   Layers,
-  ShieldCheck,
+  Radio,
+  Route as RouteIcon,
   Sparkles,
 } from "lucide-react";
 
@@ -37,34 +37,34 @@ const SERVICE_TIERS = [
 ];
 
 const CORRIDOR_CARDS = [
-  { code: "NH16", route: "Vijayawada → Visakhapatnam", tier: "Super Luxury", fare: "₹540" },
-  { code: "NH16", route: "Tirupati → Vijayawada", tier: "Garuda Plus", fare: "₹890" },
-  { code: "NH65", route: "Guntur → Hyderabad", tier: "Amaravati AC", fare: "₹680" },
-  { code: "NH216", route: "Rajahmundry → Kakinada", tier: "Non-Stop Express", fare: "₹95" },
-  { code: "NH44", route: "Kurnool → Anantapur", tier: "Ultra Deluxe", fare: "₹260" },
-  { code: "NH16", route: "Nellore → Tirupati", tier: "Pallevelugu", fare: "₹145" },
+  { code: "NH16", route: "Vijayawada → Visakhapatnam", tier: "Super Luxury", detail: "348 km" },
+  { code: "NH16", route: "Tirupati → Vijayawada", tier: "Garuda Plus", detail: "388 km" },
+  { code: "NH65", route: "Guntur → Hyderabad", tier: "Amaravati AC", detail: "292 km" },
+  { code: "NH216", route: "Rajahmundry → Kakinada", tier: "Non-Stop Express", detail: "64 km" },
+  { code: "NH44", route: "Kurnool → Anantapur", tier: "Ultra Deluxe", detail: "145 km" },
+  { code: "NH16", route: "Nellore → Tirupati", tier: "Pallevelugu", detail: "132 km" },
 ];
 
 const HIGHLIGHTS = [
   {
     icon: Bus,
     title: "Service tier comes first",
-    body: "See Pallevelugu, Super Luxury, Indra AC, or Garuda Plus front and center—not buried behind fleet registration codes.",
+    body: "Spot Pallevelugu, Super Luxury, Indra AC, or Garuda Plus immediately—highlighted clearly ahead of fleet numbers.",
   },
   {
-    icon: IndianRupee,
-    title: "Upfront fares & route notes",
-    body: "Ticket estimates and stop-by-stop route remarks appear cleanly at eye level on every board card and journey result.",
+    icon: RouteIcon,
+    title: "Clear routes & stop remarks",
+    body: "Intermediate hubs, via-corridor remarks, and boarding bay cues stay scannable on every board card and search result.",
   },
   {
     icon: Bookmark,
-    title: "Instant offline stand index",
-    body: "Pin your daily bus stands and routes once. Jump right back to platform departures without endless loading spinners.",
+    title: "Instant stand directory",
+    body: "Pin your daily bus stands and routes once so you can jump right back to departures without waiting on slow menus.",
   },
 ];
 
 export function HomePage() {
-  usePageTitle("Yatriq — APSRTC Live Bus Tracking & Fares");
+  usePageTitle("Yatriq — Live Bus Tracking & Route Companion");
 
   return (
     <div className="overflow-x-hidden">
@@ -81,21 +81,21 @@ export function HomePage() {
               <Reveal>
                 <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-semibold text-foreground">
                   <span className="h-2 w-2 rounded-full bg-[#D94E28] dark:bg-[#F0643C]" />
-                  <span>APSRTC Android Companion • Direct Release</span>
+                  <span>Independent Android Companion • Public Transit</span>
                 </div>
               </Reveal>
 
               <Reveal delayMs={60}>
                 <h1 className="mt-5 font-display text-4xl font-bold tracking-tight text-foreground sm:text-5xl lg:text-[3.35rem] lg:leading-[1.06]">
-                  Every APSRTC bus, fare, and stand clearly in your pocket.
+                  Every bus tier, corridor, and stand clearly in your pocket.
                 </h1>
               </Reveal>
 
               <Reveal delayMs={120}>
                 <p className="mt-5 max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg">
-                  Built for real daily commuters across Andhra Pradesh. Highlighted bus tiers,
-                  readable ticket fares, clean corridor filtering, and saved bus stands that work
-                  reliably on any Android phone.
+                  Built for daily intercity and rural commuters across Andhra Pradesh. Clear service
+                  categories, fast corridor search, and saved bus stands built to run smoothly on
+                  any Android phone.
                 </p>
               </Reveal>
 
@@ -103,10 +103,10 @@ export function HomePage() {
                 <div className="mt-8 flex flex-wrap items-center gap-3">
                   <ApkDownloadAction label="Download Android APK" size="lg" />
                   <a
-                    href="#fares"
+                    href="#routes"
                     className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-5 py-3 text-sm font-semibold text-foreground transition-colors hover:bg-muted"
                   >
-                    <span>View Bus Tiers &amp; Fares</span>
+                    <span>Explore Tiers &amp; Corridors</span>
                     <ArrowRight className="h-4 w-4 text-muted-foreground" />
                   </a>
                 </div>
@@ -163,21 +163,21 @@ export function HomePage() {
       </section>
 
       {/* Dual Marquee: Tiers + Popular Corridors */}
-      <section id="fares" className="border-b border-border bg-card/40 py-14">
+      <section id="routes" className="border-b border-border bg-card/40 py-14">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <Reveal>
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
               <div>
                 <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#D94E28] dark:text-[#F0643C]">
-                  Fleet &amp; Fare Coverage
+                  Fleet &amp; Corridor Coverage
                 </p>
                 <h2 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-                  All 14 APSRTC service categories, front and center.
+                  14 distinct bus service categories, easy to spot at a glance.
                 </h2>
               </div>
               <p className="max-w-sm text-xs leading-relaxed text-muted-foreground sm:text-sm">
-                From rural Pallevelugu stops to overnight Amaravati and Garuda Plus corridors,
-                every category stands out at a glance.
+                From village-link Pallevelugu buses to long-haul Amaravati and Garuda Plus coaches,
+                every route category stands out clearly.
               </p>
             </div>
           </Reveal>
@@ -207,7 +207,7 @@ export function HomePage() {
                 code={card.code}
                 route={card.route}
                 tier={card.tier}
-                fare={card.fare}
+                detail={card.detail}
               />
             ))}
           </div>
@@ -223,7 +223,7 @@ export function HomePage() {
                 Designed For Speed
               </p>
               <h2 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-                Clean typography on sunny platforms and late-night stands.
+                Legible typography on sunny platforms and late-night stands.
               </h2>
             </div>
           </Reveal>
@@ -251,7 +251,7 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* Clean Split Section: Light & Dark Readiness + Release */}
+      {/* Clean Split Section: Release & App Highlights */}
       <section className="bg-background py-16 sm:py-20">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <Reveal>
@@ -265,8 +265,8 @@ export function HomePage() {
                   Get Yatriq on your phone in under a minute.
                 </h2>
                 <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-                  Install the signed release APK directly with no Play Store wait, no forced sign-in,
-                  and full compatibility across modern ARM64 and ARMv7 Android devices.
+                  Install the Android release APK directly with no Play Store wait, no mandatory
+                  account login, and compatibility across ARM64 and ARMv7 phones.
                 </p>
 
                 <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -275,7 +275,7 @@ export function HomePage() {
                     to="/about"
                     className="inline-flex items-center gap-2 rounded-xl border border-border bg-background px-5 py-3 text-sm font-semibold text-foreground transition-colors hover:bg-muted"
                   >
-                    <span>Read Data &amp; Architecture</span>
+                    <span>About &amp; Legal Notice</span>
                     <ArrowRight className="h-4 w-4 text-muted-foreground" />
                   </Link>
                 </div>
@@ -285,10 +285,10 @@ export function HomePage() {
                 <div className="rounded-xl border border-border bg-background p-4">
                   <Compass className="h-4 w-4 text-[#D94E28] dark:text-[#F0643C]" />
                   <p className="mt-2.5 font-display text-sm font-bold text-foreground">
-                    Live Map Fallback
+                    Resilient Map View
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    Interactive OpenStreetMap corridor view works reliably even on budget devices.
+                    Corridor map rendering built to load smoothly across entry-level devices.
                   </p>
                 </div>
                 <div className="rounded-xl border border-border bg-background p-4">
@@ -302,14 +302,14 @@ export function HomePage() {
                 </div>
                 <div className="rounded-xl border border-border bg-background p-4 sm:col-span-2">
                   <div className="flex items-center gap-2">
-                    <ShieldCheck className="h-4 w-4 text-[#D94E28] dark:text-[#F0643C]" />
+                    <Radio className="h-4 w-4 text-[#D94E28] dark:text-[#F0643C]" />
                     <p className="font-display text-sm font-bold text-foreground">
-                      Honest Status Labels
+                      Separate Live &amp; Timetable Signals
                     </p>
                   </div>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    Scheduled estimates are always separated from active GPS telemetry—never
-                    misleading commuters with fake live pins.
+                    Active GPS telemetry and scheduled reference timings carry distinct indicators
+                    so commuters always know what kind of arrival window is shown.
                   </p>
                 </div>
               </div>

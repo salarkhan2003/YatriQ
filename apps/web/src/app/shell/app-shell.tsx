@@ -62,11 +62,11 @@ export function AppShell() {
                   Yatriq
                 </span>
                 <span className="hidden rounded-md border border-border bg-card px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground sm:inline-block">
-                  APSRTC
+                  TRANSIT
                 </span>
               </div>
               <p className="text-[11px] font-medium text-muted-foreground">
-                Live Transit &amp; Fares
+                Live Routes &amp; Stops
               </p>
             </div>
           </NavLink>
@@ -121,12 +121,12 @@ export function AppShell() {
             <div className="flex items-center gap-2.5">
               <span className="font-display text-base font-bold text-foreground">Yatriq</span>
               <span className="rounded-md border border-border bg-background px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Android App
+                Independent App
               </span>
             </div>
             <p className="mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
-              Honest APSRTC bus tracking, clearly highlighted service categories, verified stage
-              fares, and offline-ready bus stand lookup across Andhra Pradesh.
+              Built by an independent individual developer for public bus commuters across Andhra
+              Pradesh. Not affiliated with or endorsed by APSRTC.
             </p>
           </div>
 
@@ -135,7 +135,7 @@ export function AppShell() {
               Overview
             </NavLink>
             <NavLink to="/about" className="hover:text-foreground">
-              About
+              About &amp; Legal
             </NavLink>
             <a
               href={releasesPageUrl}

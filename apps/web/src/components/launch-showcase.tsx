@@ -121,7 +121,6 @@ export function NetworkMotionCanvas({ className }: { className?: string }) {
     const drawFrame = () => {
       ctx.clearRect(0, 0, width, height);
 
-      // Architectural schematic grid
       ctx.strokeStyle = palette.grid;
       ctx.lineWidth = 1;
       const step = 48;
@@ -138,7 +137,6 @@ export function NetworkMotionCanvas({ className }: { className?: string }) {
         ctx.stroke();
       }
 
-      // Corridor curves
       CORRIDOR_PAIRS.forEach(([aIdx, bIdx], idx) => {
         const a = HUB_NODES[aIdx];
         const b = HUB_NODES[bIdx];
@@ -157,7 +155,6 @@ export function NetworkMotionCanvas({ className }: { className?: string }) {
         ctx.stroke();
       });
 
-      // Moving transit markers
       particles.forEach((p) => {
         if (!reducedMotion) {
           p.t += p.speed;
@@ -185,7 +182,6 @@ export function NetworkMotionCanvas({ className }: { className?: string }) {
         ctx.fill();
       });
 
-      // Hub stations
       HUB_NODES.forEach((node) => {
         const nx = node.x * width;
         const ny = node.y * height;
@@ -235,7 +231,7 @@ interface PreviewSlide {
     title: string;
     subtitle: string;
     meta: string;
-    fare: string;
+    tag: string;
     highlight?: boolean;
   }>;
 }
@@ -245,29 +241,29 @@ const PREVIEW_SLIDES: PreviewSlide[] = [
     id: "live",
     tabLabel: "Live Board",
     screenTitle: "Vijayawada PNBS",
-    screenSubtitle: "Platform departures & tier fares",
+    screenSubtitle: "Platform departures & service tiers",
     cards: [
       {
         badge: "HIGHLIGHTED TIER",
         title: "Super Luxury",
         subtitle: "AP 16 Z 0418 • To Visakhapatnam",
         meta: "Bay 12 • Departs in 6 min",
-        fare: "₹540",
+        tag: "6 min",
         highlight: true,
       },
       {
         badge: "NON-STOP",
         title: "Non-Stop Express",
         subtitle: "AP 39 U 2210 • To Guntur",
-        meta: "Bay 04 • On stand now",
-        fare: "₹75",
+        meta: "Bay 04 • Boarding now",
+        tag: "Bay 04",
       },
       {
         badge: "RURAL LINK",
         title: "Pallevelugu",
         subtitle: "AP 07 T 8891 • Via Mangalagiri",
         meta: "Bay 02 • Departs in 14 min",
-        fare: "₹45",
+        tag: "14 min",
       },
     ],
   },
@@ -275,14 +271,14 @@ const PREVIEW_SLIDES: PreviewSlide[] = [
     id: "route",
     tabLabel: "Route Finder",
     screenTitle: "Vijayawada → Tirupati",
-    screenSubtitle: "388 km • 18 departures found",
+    screenSubtitle: "388 km corridor • 18 services listed",
     cards: [
       {
         badge: "FASTEST AC",
         title: "Garuda Plus",
         subtitle: "Multi-axle AC • 6h 40m",
         meta: "Via Ongole, Nellore",
-        fare: "₹890",
+        tag: "6h 40m",
         highlight: true,
       },
       {
@@ -290,14 +286,14 @@ const PREVIEW_SLIDES: PreviewSlide[] = [
         title: "Vennela Sleeper",
         subtitle: "Overnight • 7h 15m",
         meta: "22:30 Departure",
-        fare: "₹1,040",
+        tag: "22:30",
       },
       {
-        badge: "VALUE INTERCITY",
+        badge: "INTERCITY",
         title: "Ultra Deluxe",
         subtitle: "Pushback 2+2 • 7h 45m",
         meta: "Every 45 min",
-        fare: "₹520",
+        tag: "388 km",
       },
     ],
   },
@@ -305,29 +301,29 @@ const PREVIEW_SLIDES: PreviewSlide[] = [
     id: "saved",
     tabLabel: "Saved Stands",
     screenTitle: "Pinned Stands",
-    screenSubtitle: "Instant one-tap access offline",
+    screenSubtitle: "One-tap departures & local access",
     cards: [
       {
         badge: "HOME STAND",
         title: "Vijayawada PNBS",
-        subtitle: "26 active bays • Updated just now",
+        subtitle: "Active bays • Quick departures",
         meta: "Next: Amaravati AC in 9m",
-        fare: "26 bays",
+        tag: "26 bays",
         highlight: true,
       },
       {
-        badge: "WORK COMMUTE",
+        badge: "DAILY COMMUTE",
         title: "Guntur NTR Station",
         subtitle: "Metro & Express corridor",
         meta: "Next: Pallevelugu in 4m",
-        fare: "12 bays",
+        tag: "12 bays",
       },
       {
         badge: "COASTAL HUB",
         title: "Visakhapatnam RTC",
         subtitle: "Maddilapalem & Dwaraka",
         meta: "Next: Indra AC in 18m",
-        fare: "30 bays",
+        tag: "30 bays",
       },
     ],
   },
@@ -349,7 +345,6 @@ export function InteractivePhoneReel() {
 
   return (
     <div className="mx-auto w-full max-w-[356px]">
-      {/* Scene Switcher Header */}
       <div className="mb-3 flex items-center justify-between gap-2">
         <div
           role="tablist"
@@ -385,10 +380,8 @@ export function InteractivePhoneReel() {
         </button>
       </div>
 
-      {/* Matte Device Chassis */}
       <div className="rounded-[2rem] border border-border bg-[#16171B] p-2.5 shadow-xl dark:bg-[#08090B]">
         <div className="overflow-hidden rounded-[1.5rem] border border-border bg-background text-foreground">
-          {/* Status / Speaker Top */}
           <div className="flex items-center justify-between border-b border-border bg-card px-4 py-2.5">
             <span className="text-[11px] font-semibold tracking-tight text-muted-foreground">
               09:41
@@ -400,7 +393,6 @@ export function InteractivePhoneReel() {
             </span>
           </div>
 
-          {/* Screen Header */}
           <div className="border-b border-border px-4 py-3.5">
             <div className="flex items-center justify-between">
               <div>
@@ -420,7 +412,6 @@ export function InteractivePhoneReel() {
             </div>
           </div>
 
-          {/* Departure / Route List */}
           <div className="space-y-2.5 p-3.5">
             {active.cards.map((card) => (
               <div
@@ -451,8 +442,8 @@ export function InteractivePhoneReel() {
                       {card.subtitle}
                     </p>
                   </div>
-                  <span className="shrink-0 rounded-lg border border-border bg-background px-2 py-1 font-display text-sm font-bold tabular-nums text-foreground">
-                    {card.fare}
+                  <span className="shrink-0 rounded-lg border border-border bg-background px-2 py-1 font-display text-xs font-bold tabular-nums text-foreground">
+                    {card.tag}
                   </span>
                 </div>
                 <div className="mt-2 flex items-center gap-1.5 border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
@@ -463,7 +454,6 @@ export function InteractivePhoneReel() {
             ))}
           </div>
 
-          {/* Bottom Tab Bar Mock */}
           <div className="grid grid-cols-3 border-t border-border bg-card px-2 py-2 text-center text-[10px] font-semibold text-muted-foreground">
             <span className={cn(active.id === "live" && "text-[#D94E28] dark:text-[#F0643C]")}>
               Home
@@ -587,7 +577,7 @@ export function ApkDownloadAction({
                 <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#D94E28] dark:text-[#F0643C]" />
                 <span>
                   Download <code className="font-semibold text-foreground">app-release.apk</code>{" "}
-                  from the official GitHub release package.
+                  from the release package.
                 </span>
               </li>
               <li className="flex items-start gap-2.5">
@@ -599,7 +589,7 @@ export function ApkDownloadAction({
               <li className="flex items-start gap-2.5">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#D94E28] dark:text-[#F0643C]" />
                 <span>
-                  Signed release build supporting all modern ARM64 &amp; ARMv7 Android devices.
+                  Supports ARM64 &amp; ARMv7 Android devices with no mandatory login.
                 </span>
               </li>
             </ol>
@@ -636,12 +626,12 @@ interface CorridorChipProps {
   code: string;
   route: string;
   tier: string;
-  fare: string;
+  detail: string;
 }
 
-export function CorridorChip({ code, route, tier, fare }: CorridorChipProps) {
+export function CorridorChip({ code, route, tier, detail }: CorridorChipProps) {
   return (
-    <div className="flex min-w-[260px] shrink-0 items-center justify-between gap-4 rounded-xl border border-border bg-card px-4 py-3">
+    <div className="flex min-w-[270px] shrink-0 items-center justify-between gap-4 rounded-xl border border-border bg-card px-4 py-3">
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] font-bold text-muted-foreground">
@@ -656,8 +646,8 @@ export function CorridorChip({ code, route, tier, fare }: CorridorChipProps) {
           <span className="truncate">{route}</span>
         </p>
       </div>
-      <span className="shrink-0 rounded-lg border border-border bg-background px-2.5 py-1 font-display text-sm font-bold tabular-nums text-foreground">
-        {fare}
+      <span className="shrink-0 rounded-lg border border-border bg-background px-2.5 py-1 font-display text-xs font-bold tabular-nums text-foreground">
+        {detail}
       </span>
     </div>
   );
