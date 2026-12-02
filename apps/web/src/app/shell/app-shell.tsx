@@ -1,66 +1,153 @@
-import { BusFront } from "lucide-react";
-import { Link, NavLink, Outlet } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { NavLink, Outlet } from "react-router-dom";
+import { ExternalLink, Moon, Sun } from "lucide-react";
 
+import { ApkDownloadAction } from "@/components/launch-showcase";
+import { ScrollProgressBar } from "@/components/scroll-effects";
+import { releasesPageUrl } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-const navigation = [
-  { label: "Overview", to: "/", end: true },
-  { label: "Network map", to: "/network", end: false },
-  { label: "About", to: "/about", end: false },
-] as const;
+const NAV_ITEMS = [
+  { to: "/", label: "Overview", end: true },
+  { to: "/about", label: "About" },
+];
 
 export function AppShell() {
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    if (typeof document !== "undefined" && document.documentElement.classList.contains("dark")) {
+      return "dark";
+    }
+    return "light";
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === "dark") {
+      root.classList.add("dark");
+    } else {
+      root.classList.remove("dark");
+    }
+    try {
+      localStorage.setItem("yatriq-web-theme", theme);
+    } catch {
+      // Ignore storage failures in restricted browsers.
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute("content", theme === "dark" ? "#0b0c0e" : "#f8f7f4");
+    }
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  };
+
   return (
-    <div className="flex min-h-screen flex-col">
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-foreground"
-      >
-        Skip to content
-      </a>
+    <div className="flex min-h-screen flex-col bg-background text-foreground transition-colors duration-200">
+      <ScrollProgressBar />
 
-      <header className="sticky top-0 z-40 border-b bg-background/85 backdrop-blur">
-        <div className="container flex h-16 items-center justify-between gap-6">
-          <Link to="/" className="flex items-center gap-3" aria-label="Yatriq home">
-            <span className="grid size-9 place-items-center rounded-lg bg-primary text-primary-foreground shadow-sm">
-              <BusFront className="size-5" aria-hidden="true" />
-            </span>
-            <span className="leading-tight">
-              <span className="block text-sm font-semibold tracking-tight">Yatriq</span>
-              <span className="hidden text-[11px] text-muted-foreground sm:block">
-                Andhra Pradesh transit intelligence
-              </span>
-            </span>
-          </Link>
+      <header className="sticky top-0 z-40 border-b border-border bg-background/95">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+          <NavLink to="/" className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-xl border border-border bg-card">
+              <img
+                src="/logo.png"
+                alt="Yatriq"
+                className="h-7 w-7 object-contain"
+              />
+            </div>
+            <div className="leading-tight">
+              <div className="flex items-center gap-2">
+                <span className="font-display text-base font-bold tracking-tight text-foreground">
+                  Yatriq
+                </span>
+                <span className="hidden rounded-md border border-border bg-card px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground sm:inline-block">
+                  APSRTC
+                </span>
+              </div>
+              <p className="text-[11px] font-medium text-muted-foreground">
+                Live Transit &amp; Fares
+              </p>
+            </div>
+          </NavLink>
 
-          <nav aria-label="Primary navigation" className="flex items-center gap-1">
-            {navigation.map((item) => (
+          <nav aria-label="Primary navigation" className="flex items-center gap-1.5 sm:gap-2">
+            {NAV_ITEMS.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
                 end={item.end}
                 className={({ isActive }) =>
                   cn(
-                    "rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
-                    isActive && "bg-secondary text-foreground",
+                    "rounded-lg px-3 py-1.5 text-sm font-medium transition-colors",
+                    isActive
+                      ? "bg-foreground text-background"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
                   )
                 }
               >
                 {item.label}
               </NavLink>
             ))}
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme === "dark" ? "Light theme" : "Dark theme"}
+              className="ml-1 inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-card text-foreground transition-colors hover:bg-muted"
+            >
+              {theme === "dark" ? (
+                <Sun className="h-4 w-4" />
+              ) : (
+                <Moon className="h-4 w-4" />
+              )}
+            </button>
+
+            <div className="hidden sm:block">
+              <ApkDownloadAction label="Get APK" size="md" />
+            </div>
           </nav>
         </div>
       </header>
 
-      <main id="main-content" className="flex-1">
+      <main className="flex-1">
         <Outlet />
       </main>
 
-      <footer className="border-t bg-secondary/30">
-        <div className="container flex flex-col gap-3 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-          <p>Yatriq web foundation · Built for official transit data integrations.</p>
-          <p className="font-medium text-foreground/70">No live APSRTC feed is connected.</p>
+      <footer className="border-t border-border bg-card/60">
+        <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-10 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <span className="font-display text-base font-bold text-foreground">Yatriq</span>
+              <span className="rounded-md border border-border bg-background px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Android App
+              </span>
+            </div>
+            <p className="mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
+              Honest APSRTC bus tracking, clearly highlighted service categories, verified stage
+              fares, and offline-ready bus stand lookup across Andhra Pradesh.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-muted-foreground">
+            <NavLink to="/" className="hover:text-foreground">
+              Overview
+            </NavLink>
+            <NavLink to="/about" className="hover:text-foreground">
+              About
+            </NavLink>
+            <a
+              href={releasesPageUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 hover:text-foreground"
+            >
+              <span>Releases</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+            <ApkDownloadAction label="Download APK" size="md" variant="outline" />
+          </div>
         </div>
       </footer>
     </div>

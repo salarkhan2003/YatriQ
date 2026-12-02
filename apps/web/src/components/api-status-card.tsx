@@ -100,7 +100,7 @@ export function ApiStatusCard() {
           : "Degraded";
 
   return (
-    <Card className="overflow-hidden border-primary/15 bg-card/85 backdrop-blur">
+    <Card className="overflow-hidden border-border bg-card">
       <CardHeader className="border-b bg-secondary/40 pb-4">
         <div className="flex items-center justify-between gap-3">
           <div>

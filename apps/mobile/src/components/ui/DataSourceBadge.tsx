@@ -19,7 +19,7 @@ export function DataSourceBadge({
   error?: Error | null;
 }) {
   const theme = useTheme();
-  const degraded = Boolean(error) || !fresh || (ageSeconds != null && ageSeconds > 90);
+  const degraded = Boolean(error) || !fresh || (ageSeconds != null && ageSeconds > 300);
   const dotColor = degraded ? theme.colors.amber : theme.colors.mint;
   const label = error
     ? 'Reconnecting…'

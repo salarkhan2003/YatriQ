@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 
 import type { TransitRoute, TransitStop } from '../src/models/transit';
-import { getTransitSource } from '../src/services/transit/source';
+import { getTransitSource, serviceBadgeColors } from '../src/services/transit/source';
 import { EmptyState } from '../src/components/ui/EmptyState';
 import { useSafeTop } from '../src/components/ui/Screen';
 import { inferStopCategory } from '../src/lib/geo';
@@ -249,8 +249,7 @@ export default function SearchScreen() {
                   detail={s.code ? `Stop code ${s.code} · View live arrivals` : 'View live arrivals & departures'}
                   onPress={() => {
                     haptics.tap();
-                    router.replace('/');
-                    router.push(`/stop/${s.id}`);
+                    router.replace(`/stop/${s.id}`);
                   }}
                 />
               ))}
@@ -275,8 +274,7 @@ export default function SearchScreen() {
                     detail={s.code ?? 'Live stop board'}
                     onPress={() => {
                       haptics.tap();
-                      router.replace('/');
-                      router.push(`/stop/${s.id}`);
+                      router.replace(`/stop/${s.id}`);
                     }}
                   />
                 );
@@ -293,12 +291,13 @@ export default function SearchScreen() {
                   theme={theme}
                   tint={r.color}
                   icon="bus-outline"
+                  badge={r.serviceType}
+                  badgeTint={serviceBadgeColors(r.serviceType).fg}
                   label={r.shortName}
                   detail={r.longName}
                   onPress={() => {
                     haptics.tap();
-                    router.replace('/');
-                    router.push(`/route/${r.id}`);
+                    router.replace(`/route/${r.id}`);
                   }}
                 />
               ))}

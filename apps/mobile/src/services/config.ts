@@ -29,8 +29,8 @@ export const config = {
   apiBaseUrl: env('API_BASE_URL') ?? 'https://yatriq-api.onrender.com',
   /** Extra origins probed when the primary fails (emulator/USB/LAN topologies). */
   apiFallbackUrls: fallbackUrls(),
-  httpTimeoutMs: Number(env('HTTP_TIMEOUT_MS') ?? 15000),
+  httpTimeoutMs: Number(env('HTTP_TIMEOUT_MS') ?? 45000),
   /** Home/bus map polling interval; the API caches upstream politely. */
   pollIntervalMs: Number(env('POLL_INTERVAL_MS') ?? 12000),
-  staleAfterSeconds: 90,
+  staleAfterSeconds: 300,
 } as const;

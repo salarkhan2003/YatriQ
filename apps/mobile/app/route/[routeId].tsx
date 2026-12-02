@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, ScrollView } from 'react-native';
-import { Camera, Map as MapLibreMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
+import type { CameraRef, MapRef } from '@maplibre/maplibre-react-native';
+import { Camera, MapLibreMap } from '../../src/components/map/maplibreBridge';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
 
 import type { Vehicle } from '../../src/models/transit';
 import type { RouteDetail } from '../../src/services/transit/source';
-import { formatFareLabel, getTransitSource } from '../../src/services/transit/source';
+import { getTransitSource } from '../../src/services/transit/source';
+import { FareSummaryCard, ServiceTypeBadge } from '../../src/components/transit/FareCard';
 import { useFavoritesStore } from '../../src/store/favorites';
 import { useHaptics } from '../../src/hooks/use-haptics';
 import { LiveBadge } from '../../src/components/transit/LiveBadge';
@@ -189,10 +191,16 @@ export default function RouteDetailScreen() {
         </Pressable>
         <View style={[styles.routeHeader, { backgroundColor: theme.dark ? 'rgba(16,28,23,0.92)' : 'rgba(255,255,255,0.95)' }]}>
           <View style={[styles.routeBadge, { backgroundColor: routeColor }]} />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={[theme.typography.heading, { color: theme.colors.text }]}>
-              {detail ? detail.route.shortName : routeId}
-            </Text>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <Text style={[theme.typography.heading, { color: theme.colors.text }]}>
+                {detail ? detail.route.shortName : routeId}
+              </Text>
+              <ServiceTypeBadge
+                serviceType={detail?.route.serviceType ?? detail?.fare?.serviceType}
+                compact
+              />
+            </View>
             <Text style={[theme.typography.label, { color: theme.colors.textMuted }]} numberOfLines={2}>
               {detail?.route.longName ?? 'Loading route…'}
             </Text>
@@ -226,30 +234,17 @@ export default function RouteDetailScreen() {
         style={[styles.panel, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border, ...theme.shadow.sheet }]}
       >
         <View style={styles.panelHead}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <Text style={[theme.typography.micro, { color: theme.colors.textMuted, letterSpacing: 1.1 }]}>
-              {detail ? `${detail.vehicles.length} BUSES ON ROUTE` : '…'}
-            </Text>
-            {detail?.fare ? (
-              <View style={{ backgroundColor: theme.colors.mintSoft, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 }}>
-                <Text style={[theme.typography.micro, { color: theme.colors.mint, fontWeight: '700' }]}>
-                  {formatFareLabel(detail.fare)} · {detail.fare.serviceType} ({detail.fare.distanceKm} km)
-                </Text>
-              </View>
-            ) : null}
-          </View>
-          {detail?.fare?.streeShaktiFree ? (
-            <Text style={[theme.typography.micro, { color: theme.colors.textMuted, marginTop: 4 }]}>
-              Stree Shakti: Free for eligible women passengers · Est. fare; confirm at counter or apsrtconline.in
-            </Text>
-          ) : detail?.fare ? (
-            <Text style={[theme.typography.micro, { color: theme.colors.textMuted, marginTop: 4 }]}>
-              Estimated APSRTC fare; confirm exact ticket price at counter or apsrtconline.in.
-            </Text>
-          ) : null}
+          <Text style={[theme.typography.micro, { color: theme.colors.textMuted, letterSpacing: 1.1 }]}>
+            {detail ? `${detail.vehicles.length} BUSES ON ROUTE` : '…'}
+          </Text>
         </View>
 
         <ScrollView style={styles.panelScroll} nestedScrollEnabled showsVerticalScrollIndicator={false}>
+          {detail?.fare ? (
+            <View style={{ marginBottom: 10 }}>
+              <FareSummaryCard fare={detail.fare} title="Full Route Fare" compact />
+            </View>
+          ) : null}
           {error ? (
             <EmptyState
               compact

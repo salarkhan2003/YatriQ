@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { GeoJSONSource, Images, Layer } from '@maplibre/maplibre-react-native';
+import { GeoJSONSource, Images, Layer } from './maplibreBridge';
 
 import busAmber from '../../../assets/markers/bus-amber.png';
 import busCoral from '../../../assets/markers/bus-coral.png';

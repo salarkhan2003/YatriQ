@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from yatriq_api.feeds.fares import calculate_fare, parse_service_type
+from yatriq_api.feeds.fares import calculate_fare, parse_service_type, service_badge_label
 
 
 def test_parse_service_type_extracts_city_and_intercity_tiers() -> None:
@@ -31,6 +31,11 @@ def test_parse_service_type_extracts_city_and_intercity_tiers() -> None:
         "Green Saptagiri AC EV",
     )
     assert parse_service_type("Intercity · Other · 2 trips/day") == ("intercity", "Other")
+    assert parse_service_type(
+        "Intercity · Other · 2 trips/day", headsign="Vijayawada Non-Stop Express"
+    ) == ("intercity", "Non-Stop Express")
+    assert service_badge_label("Intercity · Other · 2 trips/day") == "Intercity (Mixed)"
+    assert service_badge_label("City · Other · 2 trips/day") == "City Bus"
 
 
 def test_vijayawada_to_guntur_fares_match_real_apsrtc_ranges() -> None:

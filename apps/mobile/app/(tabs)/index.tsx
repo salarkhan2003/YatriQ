@@ -1,13 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Dimensions, Image, Pressable, ScrollView, StyleSheet, Text, View, type NativeSyntheticEvent } from 'react-native';
-import {
-  Camera,
-  Map as MapLibreMap,
-  UserLocation,
-  type CameraRef,
-  type MapRef,
-  type ViewStateChangeEvent,
+import type {
+  CameraRef,
+  MapRef,
+  ViewStateChangeEvent,
 } from '@maplibre/maplibre-react-native';
+import { Camera, MapLibreMap, UserLocation } from '../../src/components/map/maplibreBridge';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
@@ -25,6 +23,7 @@ import { useRemindersStore } from '../../src/store/reminders';
 import { cancelArrivalReminder, scheduleArrivalReminder } from '../../src/services/notifications';
 import { BottomSheet } from '../../src/components/ui/BottomSheet';
 import { LiveBadge } from '../../src/components/transit/LiveBadge';
+import { FareSummaryCard, ServiceTypeBadge } from '../../src/components/transit/FareCard';
 import { BusPinsLayer, MapMarkerImages, StopPinsLayer, distanceFrom } from '../../src/components/map/markers';
 import { mapStyleFor, regionFromViewState, type Region } from '../../src/components/map/mapStyle';
 import { RouteLine } from '../../src/components/map/RouteLine';
@@ -118,8 +117,17 @@ export default function HomeScreen() {
   );
 
   useEffect(() => {
-    void source.listRoutes().then(setRoutes).catch(() => setRoutes([]));
+    void source.listRoutes().then(setRoutes).catch(() => undefined);
   }, [source]);
+
+  // Retry routes & nearby stops automatically once the live vehicle feed connects
+  // (e.g. if initial mount requests timed out while Render was cold-starting).
+  useEffect(() => {
+    if (vehicles.length === 0) return;
+    if ((routes?.length ?? 0) === 0) {
+      void source.listRoutes().then(setRoutes).catch(() => undefined);
+    }
+  }, [source, vehicles.length, routes?.length]);
 
   const fetchStopsAround = useCallback(
     async (lat: number, lon: number, updateNearbyList: boolean) => {
@@ -311,14 +319,17 @@ export default function HomeScreen() {
     [fetchStopsAround, location.coords],
   );
 
+  const movingCount = useMemo(() => vehicles.filter((v) => (v.speed ?? 0) > 1.0).length, [vehicles]);
+  const matchedCount = useMemo(() => vehicles.filter((v) => v.tripMatched).length, [vehicles]);
+
   const filteredVehicles = useMemo(() => {
     return vehicles.filter((v) => {
       if (!showStaleBuses && v.state === 'stale') return false;
       if (busFilter === 'live') return v.state !== 'stale';
-      if (busFilter === 'moving') return (v.speed ?? 0) > 1.0;
+      if (busFilter === 'moving') return movingCount > 0 ? (v.speed ?? 0) > 1.0 : Boolean(v.tripMatched);
       return true;
     });
-  }, [vehicles, showStaleBuses, busFilter]);
+  }, [vehicles, showStaleBuses, busFilter, movingCount]);
 
   /** Closest buses to the user (or map center when location isn't granted). */
   const nearbyBuses = useMemo(() => {
@@ -370,8 +381,6 @@ export default function HomeScreen() {
 
   const selectedRoute = selectedVehicle ? routeMap.get(selectedVehicle.routeId) ?? selectedDetail?.route ?? null : null;
   const selectedColor = selectedRoute?.color ?? palette.mint500;
-
-  const movingCount = useMemo(() => vehicles.filter((v) => (v.speed ?? 0) > 1.0).length, [vehicles]);
 
   /** Count live vehicles per route so the Routes rail shows active routes first. */
   const liveCountByRoute = useMemo(() => {
@@ -674,7 +683,11 @@ export default function HomeScreen() {
             [
               { id: 'all', label: `All (${vehicles.length})`, icon: 'bus-outline' },
               { id: 'live', label: 'Live GPS', icon: 'radio-outline' },
-              { id: 'moving', label: `Moving (${movingCount})`, icon: 'speedometer-outline' },
+              {
+                id: 'moving',
+                label: movingCount > 0 ? `Moving (${movingCount})` : `On Route (${matchedCount})`,
+                icon: 'speedometer-outline',
+              },
             ] as const
           ).map((f) => {
             const active = busFilter === f.id;
@@ -778,23 +791,31 @@ export default function HomeScreen() {
                       {selectedRoute?.shortName ?? selectedVehicle.serviceNumber ?? 'BUS'}
                     </Text>
                   </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text
-                        style={[theme.typography.heading, { color: theme.colors.text, flexShrink: 1 }]}
-                        numberOfLines={1}
-                      >
-                        {selectedVehicle.label}
-                      </Text>
+                  <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <ServiceTypeBadge
+                        serviceType={
+                          selectedVehicle.serviceType ??
+                          selectedRoute?.serviceType ??
+                          selectedDetail?.fare?.serviceType
+                        }
+                      />
                       <LiveBadge state={selectedVehicle.state} size="sm" />
                     </View>
-                    <Text style={[theme.typography.label, { color: theme.colors.textMuted }]} numberOfLines={1}>
+                    <Text
+                      style={[theme.typography.heading, { color: theme.colors.text, flexShrink: 1 }]}
+                      numberOfLines={1}
+                    >
                       {selectedRoute?.longName ??
                         (selectedDetail?.trip?.headsign
                           ? `Towards ${selectedDetail.trip.headsign}`
                           : selectedVehicle.headsign
                             ? `Towards ${selectedVehicle.headsign}`
-                            : 'Live GPS bus')}
+                            : 'APSRTC Bus Service')}
+                    </Text>
+                    <Text style={[theme.typography.label, { color: theme.colors.textMuted }]} numberOfLines={1}>
+                      Bus {selectedVehicle.label}
+                      {selectedVehicle.serviceNumber ? ` · Service #${selectedVehicle.serviceNumber}` : ''}
                     </Text>
                   </View>
                   <Pressable
@@ -867,6 +888,10 @@ export default function HomeScreen() {
                     </Pressable>
                   ) : null}
                 </View>
+
+                {selectedDetail?.fare ? (
+                  <FareSummaryCard fare={selectedDetail.fare} title="Full Route Fare" compact />
+                ) : null}
 
                 {/* Next stops + real ETA */}
                 <View style={styles.etaSection}>
@@ -1094,17 +1119,23 @@ export default function HomeScreen() {
                             {a.serviceNumber ?? routeMap.get(a.routeId)?.shortName ?? 'BUS'}
                           </Text>
                         </View>
-                        <View style={{ flex: 1, minWidth: 0 }}>
+                        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                           <Text style={[theme.typography.subheading, { color: theme.colors.text }]} numberOfLines={1}>
                             {a.headsign}
                           </Text>
-                          <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>
-                            {a.source === 'predicted'
-                              ? 'Live prediction'
-                              : a.source === 'estimate'
-                                ? 'Estimate'
-                                : 'Scheduled'}
-                          </Text>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <ServiceTypeBadge
+                              serviceType={a.serviceType ?? routeMap.get(a.routeId)?.serviceType}
+                              compact
+                            />
+                            <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>
+                              {a.source === 'predicted'
+                                ? 'Live prediction'
+                                : a.source === 'estimate'
+                                  ? 'Estimate'
+                                  : 'Scheduled'}
+                            </Text>
+                          </View>
                         </View>
                         <View style={{ alignItems: 'flex-end' }}>
                           <Text
@@ -1138,24 +1169,40 @@ export default function HomeScreen() {
             ) : null}
             <View style={styles.pulseStrip}>
               <View style={[styles.pulseTile, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
-                <Ionicons name="bus" size={15} color={theme.colors.mint} />
-                <Text style={[theme.typography.subheading, { color: theme.colors.text }]}>{vehicles.length}</Text>
-                <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>Live</Text>
+                <View style={styles.pulseTopRow}>
+                  <Ionicons name="bus" size={14} color={theme.colors.mint} />
+                  <Text style={[theme.typography.subheading, { color: theme.colors.text }]} numberOfLines={1}>
+                    {vehicles.length}
+                  </Text>
+                </View>
+                <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]} numberOfLines={1}>
+                  Live
+                </Text>
               </View>
               <View style={[styles.pulseTile, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
-                <Ionicons name="navigate-circle" size={15} color={theme.colors.sky} />
-                <Text style={[theme.typography.subheading, { color: theme.colors.text }]}>{movingCount}</Text>
-                <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>Moving</Text>
+                <View style={styles.pulseTopRow}>
+                  <Ionicons name="navigate-circle" size={14} color={theme.colors.sky} />
+                  <Text style={[theme.typography.subheading, { color: theme.colors.text }]} numberOfLines={1}>
+                    {movingCount > 0 ? movingCount : matchedCount}
+                  </Text>
+                </View>
+                <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]} numberOfLines={1}>
+                  {movingCount > 0 ? 'Moving' : 'On Route'}
+                </Text>
               </View>
               <Pressable
                 onPress={() => {
                   haptics.tap();
                   router.push('/journey');
                 }}
-                style={[styles.pulseTile, { backgroundColor: theme.colors.mintSoft, borderColor: theme.colors.mint }]}
+                style={({ pressed }) => [
+                  styles.pulseTile,
+                  { backgroundColor: theme.colors.mintSoft, borderColor: theme.colors.mint },
+                  pressed && { opacity: 0.8 },
+                ]}
               >
-                <Ionicons name="compass" size={15} color={theme.colors.mint} />
-                <Text style={[theme.typography.label, { color: theme.colors.mint }]} numberOfLines={1}>
+                <Ionicons name="compass" size={16} color={theme.colors.mint} />
+                <Text style={[theme.typography.micro, { color: theme.colors.mint, fontWeight: '700' }]} numberOfLines={1}>
                   Plan Trip
                 </Text>
               </Pressable>
@@ -1232,16 +1279,20 @@ export default function HomeScreen() {
                         </Text>
                       </View>
                       <View style={styles.rowText}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <Text style={[theme.typography.subheading, { color: theme.colors.text }]} numberOfLines={1}>
-                            {v.label}
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <ServiceTypeBadge
+                            serviceType={v.serviceType ?? route?.serviceType ?? 'APSRTC Bus'}
+                          />
+                          <Text
+                            style={[theme.typography.subheading, { color: theme.colors.text, flexShrink: 1 }]}
+                            numberOfLines={1}
+                          >
+                            {v.headsign ? `To ${v.headsign}` : route?.longName || 'In service'}
                           </Text>
-                          {speedText ? (
-                            <Text style={[theme.typography.micro, { color: theme.colors.mint }]}>{speedText}</Text>
-                          ) : null}
                         </View>
                         <Text style={[theme.typography.label, { color: theme.colors.textMuted }]} numberOfLines={1}>
-                          {v.headsign ? `To ${v.headsign}` : route?.longName || 'In service'} · {headingLabel(v.bearing)}
+                          Bus {v.label} · {headingLabel(v.bearing)}
+                          {speedText ? ` · ${speedText}` : ''}
                         </Text>
                       </View>
                       <View style={{ alignItems: 'flex-end', gap: 2 }}>
@@ -1382,6 +1433,7 @@ export default function HomeScreen() {
                         <Text style={[theme.typography.label, { color: theme.colors.textMuted }]} numberOfLines={1}>
                           {r.longName || 'Route'}
                         </Text>
+                        <ServiceTypeBadge serviceType={r.serviceType} compact />
                       </View>
                     </Pressable>
                   );
@@ -1606,14 +1658,21 @@ const styles = StyleSheet.create({
   pulseStrip: { flexDirection: 'row', gap: 8 },
   pulseTile: {
     flex: 1,
+    minWidth: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    borderRadius: 15,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 9,
+    paddingHorizontal: 6,
+    overflow: 'hidden',
+  },
+  pulseTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    borderRadius: 15,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
+    gap: 5,
   },
   sectionHead: {
     flexDirection: 'row',

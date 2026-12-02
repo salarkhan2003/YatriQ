@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,7 +7,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { TransitStop } from '../../src/models/transit';
 import type { JourneyOption } from '../../src/services/transit/source';
-import { formatFareLabel, getTransitSource, tintForRoute } from '../../src/services/transit/source';
+import { getTransitSource, tintForRoute } from '../../src/services/transit/source';
+import { FarePill, ServiceTypeBadge } from '../../src/components/transit/FareCard';
 import { EmptyState } from '../../src/components/ui/EmptyState';
 import { BusLoader } from '../../src/components/ui/Lottie';
 import { useSafeTop } from '../../src/components/ui/Screen';
@@ -70,11 +71,14 @@ export default function JourneyScreen() {
   const [picker, setPicker] = useState<PickerSide>(null);
   const [term, setTerm] = useState('');
   const [suggestions, setSuggestions] = useState<TransitStop[]>([]);
+  const [searchingStops, setSearchingStops] = useState(false);
   const [nearbyChoices, setNearbyChoices] = useState<TransitStop[]>([]);
   const [timeFilter, setTimeFilter] = useState<(typeof TIME_FILTERS)[number]['id']>('upcoming');
   const [options, setOptions] = useState<JourneyOption[] | null>(null);
   const [error, setError] = useState(false);
   const [resolvedNames, setResolvedNames] = useState<{ from: string; to: string }>({ from: '', to: '' });
+  const didAutoFillFromRef = useRef(false);
+  const searchSeqRef = useRef(0);
 
   useEffect(() => {
     if (params.toStopId) {
@@ -86,6 +90,7 @@ export default function JourneyScreen() {
       });
     }
     if (params.fromStopId) {
+      didAutoFillFromRef.current = true;
       setFromStop({
         id: String(params.fromStopId),
         name: String(params.fromName ?? ''),
@@ -101,7 +106,10 @@ export default function JourneyScreen() {
       .nearbyStops(location.coords.latitude, location.coords.longitude, 6)
       .then((list) => {
         setNearbyChoices(list);
-        if (!fromStop && list[0]) setFromStop(list[0]);
+        if (!didAutoFillFromRef.current && !fromStop && list[0]) {
+          didAutoFillFromRef.current = true;
+          setFromStop(list[0]);
+        }
       })
       .catch(() => undefined);
   }, [source, location.coords, fromStop]);
@@ -109,32 +117,55 @@ export default function JourneyScreen() {
   useEffect(() => {
     if (!picker) {
       setSuggestions([]);
+      setSearchingStops(false);
       return;
     }
     const q = term.trim();
     if (!q) {
       setSuggestions(nearbyChoices);
+      setSearchingStops(false);
       return;
     }
+    setSearchingStops(true);
+    let cancelled = false;
     const timer = setTimeout(() => {
       void source
         .search(q)
-        .then((r) => setSuggestions(r.stops.slice(0, 15)))
-        .catch(() => setSuggestions([]));
+        .then((r) => {
+          if (!cancelled) setSuggestions(r.stops.slice(0, 15));
+        })
+        .catch(() => {
+          if (!cancelled) setSuggestions([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingStops(false);
+        });
     }, 180);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [picker, term, source, nearbyChoices]);
 
   const runSearch = useCallback(async () => {
-    if (!fromStop || !toStop) return;
+    if (!fromStop || !toStop) {
+      searchSeqRef.current += 1;
+      setOptions(null);
+      setError(false);
+      return;
+    }
+    const seq = ++searchSeqRef.current;
     setOptions(null);
     setError(false);
     try {
       const result = await source.journeySearch(fromStop.id, toStop.id);
+      if (searchSeqRef.current !== seq) return;
       setOptions(result.options);
       setResolvedNames({ from: result.fromStop.name, to: result.toStop.name });
     } catch {
+      if (searchSeqRef.current !== seq) return;
       setError(true);
+      setOptions([]);
     }
   }, [source, fromStop, toStop]);
 
@@ -184,6 +215,22 @@ export default function JourneyScreen() {
     setToStop(prevFrom);
   };
 
+  const clearSide = (side: 'from' | 'to') => {
+    haptics.tap();
+    searchSeqRef.current += 1;
+    setOptions(null);
+    setError(false);
+    setResolvedNames({ from: '', to: '' });
+    if (side === 'from') {
+      didAutoFillFromRef.current = true;
+      setFromStop(null);
+    } else {
+      setToStop(null);
+    }
+    setPicker(side);
+    setTerm('');
+  };
+
   return (
     <View style={[styles.fill, { backgroundColor: theme.colors.background }]}>
       <View style={[styles.header, { paddingTop: topPad }]}>
@@ -204,13 +251,13 @@ export default function JourneyScreen() {
         <View style={{ flex: 1 }}>
           <Text style={[theme.typography.title, { color: theme.colors.text }]}>Journey Planner</Text>
           <Text style={[theme.typography.label, { color: theme.colors.textMuted }]}>
-            Live buses, upcoming & tomorrow schedules
+            Live buses, schedules & estimated APSRTC fares
           </Text>
         </View>
       </View>
 
-      {/* From / To selectors with Swap button */}
-      <View style={[styles.selectors, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+      {/* From / To selectors with clear X and Swap button */}
+      <View style={[styles.selectors, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border, ...theme.shadow.card }]}>
         <View style={{ flex: 1 }}>
           <Pressable
             onPress={() => {
@@ -218,18 +265,33 @@ export default function JourneyScreen() {
               setPicker(picker === 'from' ? null : 'from');
               setTerm('');
             }}
-            style={({ pressed }) => [styles.selRow, pressed && { opacity: 0.75 }]}
+            style={({ pressed }) => [styles.selRow, pressed && { opacity: 0.78 }]}
           >
             <View style={[styles.selDot, { backgroundColor: theme.colors.mint }]}>
               <Ionicons name="location" size={12} color="#08100C" />
             </View>
             <View style={styles.selText}>
-              <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>FROM</Text>
+              <Text style={[theme.typography.micro, { color: theme.colors.textMuted, letterSpacing: 0.6 }]}>FROM</Text>
               <Text style={[theme.typography.subheading, { color: fromStop ? theme.colors.text : theme.colors.textMuted }]} numberOfLines={1}>
                 {fromStop?.name ?? (picker === 'from' ? 'Type city or bus stand…' : 'Choose origin stop')}
               </Text>
             </View>
-            {picker === 'from' ? <Ionicons name="close" size={16} color={theme.colors.textMuted} /> : <Ionicons name="chevron-forward" size={15} color={theme.colors.textMuted} />}
+            {fromStop ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear origin stop"
+                onPress={(e) => {
+                  e.stopPropagation();
+                  clearSide('from');
+                }}
+                hitSlop={10}
+                style={({ pressed }) => [styles.clearStopBtn, { backgroundColor: theme.colors.surfaceElevated }, pressed && { opacity: 0.65 }]}
+              >
+                <Ionicons name="close" size={14} color={theme.colors.textSecondary} />
+              </Pressable>
+            ) : (
+              <Ionicons name={picker === 'from' ? 'chevron-up' : 'chevron-down'} size={16} color={theme.colors.textMuted} />
+            )}
           </Pressable>
 
           <View style={[styles.selDivider, { backgroundColor: theme.colors.border }]} />
@@ -240,18 +302,33 @@ export default function JourneyScreen() {
               setPicker(picker === 'to' ? null : 'to');
               setTerm('');
             }}
-            style={({ pressed }) => [styles.selRow, pressed && { opacity: 0.75 }]}
+            style={({ pressed }) => [styles.selRow, pressed && { opacity: 0.78 }]}
           >
             <View style={[styles.selDot, { backgroundColor: theme.colors.amber }]}>
               <Ionicons name="flag" size={12} color="#08100C" />
             </View>
             <View style={styles.selText}>
-              <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>TO</Text>
+              <Text style={[theme.typography.micro, { color: theme.colors.textMuted, letterSpacing: 0.6 }]}>TO</Text>
               <Text style={[theme.typography.subheading, { color: toStop ? theme.colors.text : theme.colors.textMuted }]} numberOfLines={1}>
                 {toStop?.name ?? (picker === 'to' ? 'Type city or bus stand…' : params.toName ? String(params.toName) : 'Choose destination')}
               </Text>
             </View>
-            {picker === 'to' ? <Ionicons name="close" size={16} color={theme.colors.textMuted} /> : <Ionicons name="chevron-forward" size={15} color={theme.colors.textMuted} />}
+            {toStop ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Clear destination stop"
+                onPress={(e) => {
+                  e.stopPropagation();
+                  clearSide('to');
+                }}
+                hitSlop={10}
+                style={({ pressed }) => [styles.clearStopBtn, { backgroundColor: theme.colors.surfaceElevated }, pressed && { opacity: 0.65 }]}
+              >
+                <Ionicons name="close" size={14} color={theme.colors.textSecondary} />
+              </Pressable>
+            ) : (
+              <Ionicons name={picker === 'to' ? 'chevron-up' : 'chevron-down'} size={16} color={theme.colors.textMuted} />
+            )}
           </Pressable>
         </View>
 
@@ -377,7 +454,11 @@ export default function JourneyScreen() {
           ) : null}
 
           <ScrollView style={styles.suggestionScroll} nestedScrollEnabled keyboardShouldPersistTaps="handled">
-            {suggestions.length === 0 ? (
+            {searchingStops ? (
+              <Text style={[theme.typography.label, { color: theme.colors.mint, padding: 12 }]}>
+                Searching cities & bus stands…
+              </Text>
+            ) : suggestions.length === 0 ? (
               <Text style={[theme.typography.label, { color: theme.colors.textMuted, padding: 12 }]}>
                 {term.trim() ? 'No matching stops — try another city or bus stand name.' : 'Start typing a city or bus stand name.'}
               </Text>
@@ -469,15 +550,49 @@ export default function JourneyScreen() {
             message="Tap FROM and TO above (or search a city / bus stand) to see live and upcoming buses."
           />
         ) : error ? (
-          <EmptyState compact title="Search failed" message="Could not reach the journey service. Try again in a moment." />
+          <View style={{ alignItems: 'center', gap: 10 }}>
+            <EmptyState compact title="Search failed" message="Could not reach the journey service. Try again in a moment." />
+            <Pressable
+              onPress={() => void runSearch()}
+              style={({ pressed }) => [
+                styles.retryBtn,
+                { backgroundColor: theme.colors.mintSoft, borderColor: theme.colors.mint },
+                pressed && { opacity: 0.75 },
+              ]}
+            >
+              <Ionicons name="refresh" size={15} color={theme.colors.mint} />
+              <Text style={[theme.typography.label, { color: theme.colors.mint, fontWeight: '700' }]}>Retry Search</Text>
+            </Pressable>
+          </View>
         ) : filtered === null ? (
           <BusLoader size={100} label="Finding buses…" style={{ marginTop: 32 }} />
         ) : filtered.length === 0 ? (
-          <EmptyState
-            compact
-            title="No services for this filter"
-            message="Try switching to All or Tomorrow above, or select the main bus stand (e.g. Guntur Bs, Pnbs)."
-          />
+          <View style={{ alignItems: 'center', gap: 10 }}>
+            <EmptyState
+              compact
+              title={options && options.length > 0 ? 'No buses in this time filter' : 'No direct services found'}
+              message={
+                options && options.length > 0
+                  ? 'Tap Show All Times below to see upcoming and tomorrow buses.'
+                  : 'Try selecting the main city stop or bus stand (e.g. Vijayawada, Guntur, Pnbs).'
+              }
+            />
+            {options && options.length > 0 && timeFilter !== 'any' ? (
+              <Pressable
+                onPress={() => setTimeFilter('any')}
+                style={({ pressed }) => [
+                  styles.retryBtn,
+                  { backgroundColor: theme.colors.mintSoft, borderColor: theme.colors.mint },
+                  pressed && { opacity: 0.75 },
+                ]}
+              >
+                <Ionicons name="layers-outline" size={15} color={theme.colors.mint} />
+                <Text style={[theme.typography.label, { color: theme.colors.mint, fontWeight: '700' }]}>
+                  Show All ({options.length})
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
         ) : (
           <Animated.View entering={FadeInUp.duration(240)} style={{ paddingHorizontal: 18, gap: 14, paddingTop: 8 }}>
             {resolvedNames.from && resolvedNames.to ? (
@@ -485,6 +600,25 @@ export default function JourneyScreen() {
                 {resolvedNames.from} → {resolvedNames.to}
               </Text>
             ) : null}
+
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                paddingHorizontal: 12,
+                paddingVertical: 9,
+                borderRadius: 12,
+                backgroundColor: theme.colors.surface,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: theme.colors.border,
+              }}
+            >
+              <Ionicons name="information-circle-outline" size={16} color={theme.colors.mint} />
+              <Text style={[theme.typography.micro, { color: theme.colors.textSecondary, flex: 1, lineHeight: 16 }]}>
+                Estimated APSRTC fares by route distance & bus class. Confirm exact ticket price with conductor or at apsrtconline.in.
+              </Text>
+            </View>
 
             {groups!.live.length > 0 && (
               <Group
@@ -562,7 +696,6 @@ function Group({
         {items.map((o, i) => {
           const destEta = o.etaAtDest ?? o.arrTime;
           const isTomorrow = o.serviceDay === 'tomorrow';
-          const fareLabel = formatFareLabel(o.fare);
           return (
             <Pressable
               key={`${o.tripId}-${o.depTime}-${i}`}
@@ -581,30 +714,31 @@ function Group({
                 <Text style={[theme.typography.subheading, { color: theme.colors.text }]} numberOfLines={1}>
                   {o.headsign}
                 </Text>
+                {o.fare ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
+                    <ServiceTypeBadge serviceType={o.fare.serviceType} compact />
+                    <Text style={[theme.typography.micro, { color: theme.colors.textSecondary }]}>
+                      {o.fare.distanceKm} km
+                    </Text>
+                    {o.fare.streeShaktiFree ? (
+                      <Text style={[theme.typography.micro, { color: '#059669', fontWeight: '700' }]}>
+                        · Stree Shakti FREE
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
                 <Text style={[theme.typography.label, { color: theme.colors.textMuted }]} numberOfLines={1}>
                   Dep {fmtClock(o.depTime)} · ETA {fmtClock(destEta)}
                   {o.status === 'live' ? ` (${formatEtaCountdown(destEta)})` : ''}
                 </Text>
-                {o.fare ? (
-                  <Text style={[theme.typography.micro, { color: theme.colors.textSecondary }]} numberOfLines={1}>
-                    {o.fare.serviceType} · {o.fare.distanceKm} km
-                    {o.fare.streeShaktiFree ? ' · Stree Shakti Free' : ''}
-                  </Text>
-                ) : null}
                 {o.status === 'live' && toName ? (
                   <Text style={[theme.typography.micro, { color: theme.colors.mint }]} numberOfLines={1}>
                     Live ETA at {toName}: {fmtClock(destEta)}
                   </Text>
                 ) : null}
               </View>
-              <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                {fareLabel ? (
-                  <View style={[styles.statusChip, { backgroundColor: theme.colors.mintSoft }]}>
-                    <Text style={[theme.typography.micro, { color: theme.colors.mint, fontWeight: '700' }]}>
-                      {fareLabel}
-                    </Text>
-                  </View>
-                ) : null}
+              <View style={{ alignItems: 'flex-end', gap: 5 }}>
+                <FarePill fare={o.fare} />
                 {o.status === 'live' ? (
                   <View style={[styles.statusChip, { backgroundColor: theme.colors.mintSoft }]}>
                     <View style={styles.liveDot} />
@@ -653,6 +787,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginLeft: 4,
+  },
+  clearStopBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   savedChipScroll: { flexGrow: 0, flexShrink: 0, marginTop: 10 },
   savedChipRow: { paddingHorizontal: 18, gap: 8, alignItems: 'center' },

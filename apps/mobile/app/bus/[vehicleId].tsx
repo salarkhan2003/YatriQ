@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Camera, Map as MapLibreMap, type CameraRef, type MapRef } from '@maplibre/maplibre-react-native';
+import type { CameraRef, MapRef } from '@maplibre/maplibre-react-native';
+import { Camera, MapLibreMap } from '../../src/components/map/maplibreBridge';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 
-import { formatFareLabel, getTransitSource } from '../../src/services/transit/source';
+import { getTransitSource } from '../../src/services/transit/source';
+import { FareSummaryCard, ServiceTypeBadge } from '../../src/components/transit/FareCard';
 import type { NextStop } from '../../src/models/transit';
 import type { VehicleDetail } from '../../src/services/transit/source';
 import { LiveBadge } from '../../src/components/transit/LiveBadge';
@@ -225,10 +227,16 @@ export default function BusDetailScreen() {
           <View style={[styles.routeBadge, { backgroundColor: routeColor }]}>
             <Text style={styles.routeBadgeText}>{detail.route?.shortName ?? '—'}</Text>
           </View>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={[theme.typography.heading, { color: theme.colors.text }]} numberOfLines={1}>
-              {detail.vehicle.label}
-            </Text>
+          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <Text style={[theme.typography.heading, { color: theme.colors.text }]} numberOfLines={1}>
+                {detail.vehicle.label}
+              </Text>
+              <ServiceTypeBadge
+                serviceType={detail.vehicle.serviceType ?? detail.route?.serviceType ?? detail.fare?.serviceType}
+                compact
+              />
+            </View>
             <Text style={[theme.typography.label, { color: theme.colors.textMuted }]} numberOfLines={1}>
               {detail.route?.longName ?? detail.trip?.headsign ?? 'Route details unavailable'}
             </Text>
@@ -241,14 +249,15 @@ export default function BusDetailScreen() {
                 ? ` · ${formatSpeed(detail.vehicle.speed, distanceUnit)}`
                 : ''}
             </Text>
-            {detail.fare ? (
-              <Text style={[theme.typography.micro, { color: theme.colors.textSecondary }]} numberOfLines={1}>
-                Est. full route fare: {formatFareLabel(detail.fare)} ({detail.fare.note})
-              </Text>
-            ) : null}
           </View>
           <LiveBadge state={detail.vehicle.state} />
         </View>
+
+        {detail.fare ? (
+          <View style={{ marginBottom: 10 }}>
+            <FareSummaryCard fare={detail.fare} title="Full Route Fare" compact />
+          </View>
+        ) : null}
 
         {/* Current live location + corridor direction banner */}
         <View

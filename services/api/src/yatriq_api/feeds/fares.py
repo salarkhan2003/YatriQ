@@ -86,6 +86,14 @@ TARIFF_RULES: dict[str, TariffRule] = {
         per_km_inr=1.15,
         toll_factor=0.05,
     ),
+    "Non-Stop Express": TariffRule(
+        service_type="Non-Stop Express",
+        scope="intercity",
+        min_inr=20,
+        base_inr=10.0,
+        per_km_inr=1.22,
+        toll_factor=0.05,
+    ),
     "Saptagiri Express": TariffRule(
         service_type="Saptagiri Express",
         scope="intercity",
@@ -147,9 +155,12 @@ TARIFF_RULES: dict[str, TariffRule] = {
 
 
 def parse_service_type(
-    route_desc: str | None, route_long_name: str | None = None
+    route_desc: str | None,
+    route_long_name: str | None = None,
+    headsign: str | None = None,
+    short_name: str | None = None,
 ) -> tuple[str, str]:
-    """Extract (scope, normalized_service_type) from GTFS route_desc.
+    """Extract (scope, normalized_service_type) from GTFS route_desc and hints.
 
     GTFS ``route_desc`` uses ``"<Scope> · <ServiceType> · <Frequency>"``.
     Returns ``("intercity", "Other")`` when no specific tier is present.
@@ -167,29 +178,35 @@ def parse_service_type(
             raw_service = parts[1]
 
     low = raw_service.lower()
+    hint = " ".join(
+        x for x in (raw_service, route_long_name, headsign, short_name) if x
+    ).lower()
+
     if "city ordinary" in low:
         return "city", "City Ordinary"
     if "metro express" in low:
         return "city", "Metro Express"
     if "metro luxury" in low:
         return "city", "Metro Luxury A/C"
-    if "ultra pallevelugu" in low:
+    if "ultra pallevelugu" in low or "ultra palle velugu" in hint:
         return "intercity", "Ultra Pallevelugu"
-    if "pallevelugu" in low or "palle velugu" in low:
+    if "pallevelugu" in low or "palle velugu" in hint or "pallevelugu" in hint:
         return "intercity", "Pallevelugu"
-    if "green saptagiri" in low:
+    if "green saptagiri" in low or "green saptagiri" in hint:
         return "intercity", "Green Saptagiri AC EV"
-    if "saptagiri express" in low:
+    if "saptagiri express" in low or "saptagiri" in hint:
         return "intercity", "Saptagiri Express"
-    if "aero express" in low:
+    if "aero express" in low or "aero express" in hint:
         return "intercity", "Aero Express"
-    if "ultra deluxe" in low:
+    if "non-stop" in hint or "non stop" in hint or "nonstop" in hint:
+        return "intercity", "Non-Stop Express"
+    if "ultra deluxe" in low or "ultra deluxe" in hint:
         return "intercity", "Ultra Deluxe"
-    if "super luxury" in low:
+    if "super luxury" in low or "super luxury" in hint:
         return "intercity", "Super Luxury"
-    if "indra" in low:
+    if "indra" in low or "indra" in hint:
         return "intercity", "Indra AC"
-    if "garuda" in low or "amaravati" in low or "vennela" in low:
+    if "garuda" in low or "amaravati" in low or "vennela" in low or "garuda" in hint:
         return "intercity", "Garuda"
     if "express" in low:
         return "intercity", "Express"
@@ -201,6 +218,19 @@ def parse_service_type(
             return "intercity", "Saptagiri Express"
 
     return scope, "Other"
+
+
+def service_badge_label(
+    route_desc: str | None,
+    route_long_name: str | None = None,
+    headsign: str | None = None,
+    short_name: str | None = None,
+) -> str:
+    """Human-readable APSRTC bus category label for UI badges."""
+    scope, service_type = parse_service_type(route_desc, route_long_name, headsign, short_name)
+    if service_type == "Other":
+        return "City Bus" if scope == "city" else "Intercity (Mixed)"
+    return service_type
 
 
 def _round_to_5(value: float) -> int:
@@ -248,6 +278,8 @@ def calculate_fare(
     route_long_name: str | None = None,
     from_name: str | None = None,
     to_name: str | None = None,
+    headsign: str | None = None,
+    short_name: str | None = None,
 ) -> dict[str, Any] | None:
     """Compute an APSRTC fare quote dictionary for API responses.
 
@@ -257,7 +289,7 @@ def calculate_fare(
         return None
 
     distance_km = round(distance_m / 1000.0, 1)
-    scope, service_type = parse_service_type(route_desc, route_long_name)
+    scope, service_type = parse_service_type(route_desc, route_long_name, headsign, short_name)
 
     # Special corridor: Tirupati <-> Tirumala Ghat
     if _is_tirumala_ghat(from_name, to_name, route_long_name) and distance_km <= 45.0:
@@ -300,7 +332,7 @@ def calculate_fare(
             "minInr": min_amt,
             "maxInr": max_amt,
             "currency": "INR",
-            "serviceType": "Intercity",
+            "serviceType": "Intercity (Mixed)",
             "distanceKm": distance_km,
             "basis": "per_km_tariff",
             "streeShaktiFree": False,

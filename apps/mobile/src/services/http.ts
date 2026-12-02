@@ -1,13 +1,22 @@
 import { config } from './config';
 
-// Render Free tier sleeps after 15 min idle; cold-start takes ~50 s.
-// Remote HTTPS hosts get a generous wake-up timeout, while local/LAN hosts
-// fail fast so unreachable dev IPs don't stall the app.
-const REMOTE_PROBE_TIMEOUT_MS = 55_000;
+// Render Free tier sleeps after 15 min idle; cold-start + DB cache warm-up
+// can take 60-90s. Remote HTTPS hosts get a generous wake-up timeout, while
+// local/LAN hosts fail fast so unreachable dev IPs don't stall the app.
+const REMOTE_PROBE_TIMEOUT_MS = 90_000;
+const REMOTE_REQUEST_TIMEOUT_MS = Math.max(config.httpTimeoutMs, 45_000);
 const LOCAL_PROBE_TIMEOUT_MS = 2_800;
 
 function probeTimeoutFor(origin: string): number {
   return origin.startsWith('https://') ? REMOTE_PROBE_TIMEOUT_MS : LOCAL_PROBE_TIMEOUT_MS;
+}
+
+function requestTimeoutFor(origin: string): number {
+  return origin.startsWith('https://') ? REMOTE_REQUEST_TIMEOUT_MS : config.httpTimeoutMs;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function isRetryableHttpError(error: unknown): boolean {
@@ -76,18 +85,24 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new NetworkError('No API base URL configured');
   }
 
-  // Try the remembered healthy host first with the full request timeout.
+  // Try the remembered healthy host first, retrying once on transient/cold-start errors.
   const preferred = cachedOrigin && origins.includes(cachedOrigin) ? cachedOrigin : origins[0]!;
-  try {
-    const res = await fetchJsonOnce<T>(
-      absoluteUrl(preferred, path),
-      init,
-      cachedOrigin ? config.httpTimeoutMs : probeTimeoutFor(preferred),
-    );
-    cachedOrigin = preferred;
-    return res;
-  } catch (error) {
-    if (error instanceof HttpError && !isRetryableHttpError(error)) throw error;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const timeout =
+        attempt === 0 && cachedOrigin
+          ? requestTimeoutFor(preferred)
+          : probeTimeoutFor(preferred);
+      const res = await fetchJsonOnce<T>(absoluteUrl(preferred, path), init, timeout);
+      cachedOrigin = preferred;
+      return res;
+    } catch (error) {
+      if (error instanceof HttpError && !isRetryableHttpError(error)) throw error;
+      if (attempt === 0 && preferred.startsWith('https://')) {
+        await sleep(1500);
+        continue;
+      }
+    }
   }
 
   // Probe remaining hosts so unreachable subnets fail fast while remote hosts can wake.

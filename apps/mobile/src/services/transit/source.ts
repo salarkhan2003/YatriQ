@@ -141,13 +141,83 @@ function cleanRouteText(text: string): string {
     .trim();
 }
 
+export function deriveServiceType(
+  desc?: string | null,
+  longName?: string | null,
+  headsign?: string | null,
+  serviceNumber?: string | null,
+): string | undefined {
+  let scope = 'intercity';
+  let rawService = '';
+  if (desc) {
+    const parts = desc.split('·').map((p) => p.trim());
+    if (parts[0]?.toLowerCase() === 'city') scope = 'city';
+    if (parts[1]) rawService = parts[1];
+  }
+  const low = rawService.toLowerCase();
+  const hint = [rawService, longName, headsign, serviceNumber].filter(Boolean).join(' ').toLowerCase();
+
+  if (low.includes('city ordinary')) return 'City Ordinary';
+  if (low.includes('metro express')) return 'Metro Express';
+  if (low.includes('metro luxury')) return 'Metro Luxury A/C';
+  if (low.includes('ultra pallevelugu') || hint.includes('ultra palle velugu')) return 'Ultra Pallevelugu';
+  if (low.includes('pallevelugu') || hint.includes('palle velugu') || hint.includes('pallevelugu')) return 'Pallevelugu';
+  if (low.includes('green saptagiri') || hint.includes('green saptagiri')) return 'Green Saptagiri AC EV';
+  if (low.includes('saptagiri express') || hint.includes('saptagiri')) return 'Saptagiri Express';
+  if (low.includes('aero express') || hint.includes('aero express')) return 'Aero Express';
+  if (hint.includes('non-stop') || hint.includes('non stop') || hint.includes('nonstop')) return 'Non-Stop Express';
+  if (low.includes('ultra deluxe') || hint.includes('ultra deluxe')) return 'Ultra Deluxe';
+  if (low.includes('super luxury') || hint.includes('super luxury')) return 'Super Luxury';
+  if (low.includes('indra') || hint.includes('indra')) return 'Indra AC';
+  if (low.includes('garuda') || low.includes('amaravati') || low.includes('vennela') || hint.includes('garuda')) {
+    return 'Garuda';
+  }
+  if (low.includes('express')) return 'Express';
+  if (longName) {
+    const ll = longName.toLowerCase();
+    if (ll.includes('tirumala') && (ll.includes('tirupati') || ll.includes('tirupathi'))) {
+      return 'Saptagiri Express';
+    }
+  }
+  if (!desc) return undefined;
+  return scope === 'city' ? 'City Bus' : 'Intercity (Mixed)';
+}
+
+export function serviceBadgeColors(serviceType?: string): { bg: string; fg: string } {
+  const s = (serviceType ?? '').toLowerCase();
+  if (s.includes('indra') || s.includes('garuda') || s.includes('metro luxury') || s.includes('aero')) {
+    return { bg: 'rgba(139, 92, 246, 0.16)', fg: '#7C3AED' };
+  }
+  if (s.includes('super luxury') || s.includes('ultra deluxe')) {
+    return { bg: 'rgba(245, 158, 11, 0.16)', fg: '#D97706' };
+  }
+  if (s.includes('non-stop') || s.includes('express') || s.includes('metro express')) {
+    return { bg: 'rgba(14, 165, 233, 0.16)', fg: '#0284C7' };
+  }
+  if (s.includes('saptagiri')) {
+    return { bg: 'rgba(249, 115, 22, 0.16)', fg: '#EA580C' };
+  }
+  if (s.includes('pallevelugu') || s.includes('city ordinary')) {
+    return { bg: 'rgba(16, 185, 129, 0.16)', fg: '#059669' };
+  }
+  return { bg: 'rgba(100, 116, 139, 0.14)', fg: '#64748B' };
+}
+
 function mapRoute(raw: Record<string, unknown>): TransitRoute {
   const id = String(raw.id ?? raw.route_id ?? '');
+  const rawDesc = raw.desc ?? raw.route_desc;
+  const desc = rawDesc ? cleanRouteText(String(rawDesc)) || undefined : undefined;
+  const longName = cleanRouteText(String(raw.longName ?? raw.long_name ?? ''));
+  const shortName = cleanRouteText(String(raw.shortName ?? raw.short_name ?? id)) || id;
+  const serviceType =
+    (raw.serviceType ? String(raw.serviceType) : undefined) ??
+    deriveServiceType(rawDesc ? String(rawDesc) : undefined, longName, undefined, shortName);
   return {
     id,
-    shortName: cleanRouteText(String(raw.shortName ?? raw.short_name ?? id)) || id,
-    longName: cleanRouteText(String(raw.longName ?? raw.long_name ?? '')),
-    desc: raw.desc ? cleanRouteText(String(raw.desc)) || undefined : undefined,
+    shortName,
+    longName,
+    desc,
+    serviceType,
     color: tintForRoute(id),
   };
 }
@@ -198,6 +268,7 @@ function mapVehicle(raw: Record<string, unknown>): Vehicle {
     tripId: raw.tripId || raw.trip_id ? String(raw.tripId ?? raw.trip_id) : undefined,
     headsign: raw.headsign ? String(raw.headsign) : undefined,
     serviceNumber: raw.serviceNumber ? String(raw.serviceNumber) : undefined,
+    serviceType: raw.serviceType ? String(raw.serviceType) : undefined,
     tripMatched: raw.tripMatched === true || raw.trip_matched === true,
     progress: raw.progress !== undefined && raw.progress !== null ? Number(raw.progress) : undefined,
   };
@@ -209,6 +280,7 @@ function mapArrival(raw: Record<string, unknown>): Arrival {
     routeId: String(raw.routeId ?? raw.route_id ?? ''),
     headsign: String(raw.headsign ?? ''),
     serviceNumber: raw.serviceNumber ? String(raw.serviceNumber) : undefined,
+    serviceType: raw.serviceType ? String(raw.serviceType) : undefined,
     stopSequence: Number(raw.stopSequence ?? raw.stop_sequence ?? 0),
     scheduled: Number(raw.scheduled ?? raw.scheduledTime ?? 0),
     predicted: raw.predicted ? Number(raw.predicted) : raw.predictedTime ? Number(raw.predictedTime) : undefined,

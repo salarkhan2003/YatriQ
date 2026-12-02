@@ -11,6 +11,8 @@ export interface TransitRoute {
   longName: string;
   /** Optional description (service type + frequency) from the upstream feed. */
   desc?: string;
+  /** Normalized APSRTC bus category (Pallevelugu, Express, Super Luxury, etc.). */
+  serviceType?: string;
   /** Display colour; live source assigns a stable tint per route id. */
   color?: string;
 }
@@ -47,6 +49,8 @@ export interface Vehicle {
   tripId?: string;
   headsign?: string;
   serviceNumber?: string;
+  /** Normalized APSRTC bus category (Pallevelugu, Express, Super Luxury, etc.). */
+  serviceType?: string;
   /** True when the live trip matched the static GTFS timetable. */
   tripMatched?: boolean;
   /** 0..1 progress along the route geometry, when known. */
@@ -60,6 +64,8 @@ export interface Arrival {
   routeId: string;
   headsign: string;
   serviceNumber?: string;
+  /** Normalized APSRTC bus category (Pallevelugu, Express, Super Luxury, etc.). */
+  serviceType?: string;
   stopSequence: number;
   /** Scheduled arrival, epoch seconds (GTFS timetable). */
   scheduled: number;

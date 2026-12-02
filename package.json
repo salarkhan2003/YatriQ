@@ -29,6 +29,7 @@
     "test:mobile": "npm test -w @yatriq/mobile"
   },
   "dependencies": {
-    "expo": "^54.0.38"
+    "expo": "^54.0.38",
+    "react-native-webview": "13.15.0"
   }
 }

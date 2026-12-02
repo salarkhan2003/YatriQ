@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     # Upstream regenerates within ~15 s and sets Cache-Control: max-age=10.
     feed_poll_seconds: float = Field(default=20.0, gt=5, le=600)
     feed_http_timeout_seconds: float = Field(default=20.0, gt=2, le=120)
-    feed_stale_after_seconds: float = Field(default=90.0, gt=10, le=3600)
+    feed_stale_after_seconds: float = Field(default=300.0, gt=10, le=3600)
     feed_estimated_speed_kmh: float = Field(default=22.0, gt=1, le=120)
     # When the configured Postgres is unreachable, the transit store falls back
     # to a local SQLite file so development never requires Docker.

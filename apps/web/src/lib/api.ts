@@ -21,6 +21,12 @@ export interface ReadinessResponse {
 const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
 export const apiBaseUrl = (configuredBaseUrl || "http://127.0.0.1:8000").replace(/\/$/, "");
 
+export const apkDownloadUrl =
+  import.meta.env.VITE_APK_DOWNLOAD_URL?.trim() ||
+  "https://github.com/salarkhan2003/YatriQ/releases/latest/download/app-release.apk";
+
+export const releasesPageUrl = "https://github.com/salarkhan2003/YatriQ/releases";
+
 export async function fetchReadiness(signal?: AbortSignal): Promise<ReadinessResponse> {
   const response = await fetch(`${apiBaseUrl}/health/ready`, {
     method: "GET",

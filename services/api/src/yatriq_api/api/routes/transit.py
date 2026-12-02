@@ -8,7 +8,12 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 
 from yatriq_api.feeds import live as live_service
-from yatriq_api.feeds.fares import calculate_fare, haversine_m, polyline_length_m
+from yatriq_api.feeds.fares import (
+    calculate_fare,
+    haversine_m,
+    polyline_length_m,
+    service_badge_label,
+)
 from yatriq_api.feeds.live import NO_ALERTS_NOTICE
 from yatriq_api.state import freshness_payload
 from yatriq_api.store.transit import project_onto_polyline
@@ -33,7 +38,14 @@ async def list_routes(
 ) -> dict[str, Any]:
     box = _require_state()
     routes = await box.repo.list_routes(search=search, limit=limit, offset=offset)
-    return {"routes": routes, "count": len(routes)}
+    enriched = [
+        {
+            **r,
+            "serviceType": service_badge_label(r.get("route_desc"), r.get("long_name")),
+        }
+        for r in routes
+    ]
+    return {"routes": enriched, "count": len(enriched)}
 
 
 @router.get("/routes/{route_id}")
@@ -60,7 +72,11 @@ async def route_detail(route_id: str) -> dict[str, Any]:
         to_name=stops[-1]["name"] if stops else None,
     )
     return {
-        "route": {**route, "desc": route.get("route_desc")},
+        "route": {
+            **route,
+            "desc": route.get("route_desc"),
+            "serviceType": service_badge_label(route.get("route_desc"), route.get("long_name")),
+        },
         "fare": fare,
         "stops": [
             {
@@ -189,6 +205,7 @@ async def search(
                 "shortName": r["short_name"],
                 "longName": r["long_name"],
                 "desc": r.get("route_desc"),
+                "serviceType": service_badge_label(r.get("route_desc"), r.get("long_name")),
             }
             for r in result["routes"]
         ],

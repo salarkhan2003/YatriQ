@@ -4,30 +4,56 @@
 
 @layer base {
   :root {
-    --background: 42 33% 97%;
-    --foreground: 164 35% 10%;
+    --background: 45 20% 97%;
+    --foreground: 225 11% 8%;
     --card: 0 0% 100%;
-    --card-foreground: 164 35% 10%;
+    --card-foreground: 225 11% 8%;
     --popover: 0 0% 100%;
-    --popover-foreground: 164 35% 10%;
-    --primary: 167 75% 21%;
-    --primary-foreground: 42 33% 97%;
-    --secondary: 43 30% 92%;
-    --secondary-foreground: 164 35% 13%;
-    --muted: 42 20% 91%;
-    --muted-foreground: 164 8% 38%;
-    --accent: 35 82% 90%;
-    --accent-foreground: 26 64% 23%;
-    --destructive: 0 72% 45%;
+    --popover-foreground: 225 11% 8%;
+    --primary: 225 11% 8%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 40 12% 92%;
+    --secondary-foreground: 225 11% 14%;
+    --muted: 40 12% 93%;
+    --muted-foreground: 220 7% 39%;
+    --accent: 13 71% 50%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 48%;
     --destructive-foreground: 0 0% 100%;
-    --success: 151 55% 33%;
+    --success: 152 60% 34%;
     --success-foreground: 0 0% 100%;
-    --warning: 34 88% 52%;
-    --warning-foreground: 28 60% 14%;
-    --border: 160 12% 84%;
-    --input: 160 12% 84%;
-    --ring: 167 72% 28%;
+    --warning: 32 88% 48%;
+    --warning-foreground: 28 60% 12%;
+    --border: 40 11% 86%;
+    --input: 40 11% 86%;
+    --ring: 13 71% 50%;
     --radius: 0.75rem;
+  }
+
+  .dark {
+    --background: 225 11% 5%;
+    --foreground: 240 5% 96%;
+    --card: 225 11% 8%;
+    --card-foreground: 240 5% 96%;
+    --popover: 225 11% 8%;
+    --popover-foreground: 240 5% 96%;
+    --primary: 240 5% 96%;
+    --primary-foreground: 225 11% 6%;
+    --secondary: 225 10% 13%;
+    --secondary-foreground: 240 5% 92%;
+    --muted: 225 10% 14%;
+    --muted-foreground: 220 8% 64%;
+    --accent: 13 84% 58%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 52%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 55% 44%;
+    --success-foreground: 0 0% 100%;
+    --warning: 36 90% 56%;
+    --warning-foreground: 28 60% 10%;
+    --border: 225 10% 17%;
+    --input: 225 10% 17%;
+    --ring: 13 84% 58%;
   }
 
   * {
@@ -39,15 +65,16 @@
   }
 
   body {
-    @apply bg-background text-foreground antialiased;
-    background-image:
-      radial-gradient(circle at 15% 0%, hsl(35 82% 90% / 0.45), transparent 28rem),
-      radial-gradient(circle at 85% 8%, hsl(167 45% 82% / 0.35), transparent 30rem);
-    background-attachment: fixed;
+    @apply bg-background text-foreground antialiased transition-colors duration-200;
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
   }
 
-  ::selection {
-    @apply bg-primary/15 text-foreground;
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: "Space Grotesk", "Inter", system-ui, sans-serif;
   }
 }
 
@@ -55,4 +82,30 @@
   .text-balance {
     text-wrap: balance;
   }
+}
+
+@keyframes marquee-scroll {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes marquee-scroll-reverse {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+.animate-marquee {
+  animation: marquee-scroll 34s linear infinite;
+}
+
+.animate-marquee-reverse {
+  animation: marquee-scroll-reverse 38s linear infinite;
 }

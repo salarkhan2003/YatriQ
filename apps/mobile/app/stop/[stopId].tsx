@@ -12,6 +12,7 @@ import { useRemindersStore } from '../../src/store/reminders';
 import { cancelArrivalReminder, scheduleArrivalReminder } from '../../src/services/notifications';
 import { useHaptics } from '../../src/hooks/use-haptics';
 import { DataSourceBadge } from '../../src/components/ui/DataSourceBadge';
+import { ServiceTypeBadge } from '../../src/components/transit/FareCard';
 import { BusLoader } from '../../src/components/ui/Lottie';
 import { EmptyState } from '../../src/components/ui/EmptyState';
 import { useSafeTop } from '../../src/components/ui/Screen';
@@ -164,12 +165,15 @@ export default function StopDetailScreen() {
                   <View style={[styles.routeBadge, { backgroundColor: tintFor(a.routeId) }]}>
                     <Text style={styles.routeBadgeText} numberOfLines={1}>{serviceLabel(a)}</Text>
                   </View>
-                  <Text
-                    style={[theme.typography.subheading, styles.arrivalHeadsign, { color: theme.colors.text }]}
-                    numberOfLines={1}
-                  >
-                    {a.headsign}
-                  </Text>
+                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text
+                      style={[theme.typography.subheading, styles.arrivalHeadsign, { color: theme.colors.text }]}
+                      numberOfLines={1}
+                    >
+                      {a.headsign}
+                    </Text>
+                    <ServiceTypeBadge serviceType={a.serviceType} compact />
+                  </View>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={hasReminder ? 'Cancel arrival reminder' : 'Notify me before arrival'}

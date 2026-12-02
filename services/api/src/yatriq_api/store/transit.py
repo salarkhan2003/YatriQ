@@ -83,6 +83,7 @@ class TransitRepository:
         self._trip_service: dict[str, str] | None = None
         self._trip_shape: dict[str, str | None] | None = None
         self._trip_info_cache: dict[str, dict[str, Any]] | None = None
+        self._route_info_cache: dict[str, dict[str, Any]] | None = None
         self._shape_cache: dict[str, list[list[float]]] = {}
         self._stops_cache: list[dict[str, Any]] | None = None
         self._services: list[dict[str, Any]] = []
@@ -286,6 +287,17 @@ class TransitRepository:
                 self._trip_service[trip_id] = item["service_id"]
                 self._trip_shape[trip_id] = item["shape_id"]
                 self._trip_info_cache[trip_id] = item
+            route_rows = await connection.execute(
+                select(
+                    routes.c.route_id,
+                    routes.c.short_name,
+                    routes.c.long_name,
+                    routes.c.route_desc,
+                )
+            )
+            self._route_info_cache = {
+                row._mapping["route_id"]: dict(row._mapping) for row in route_rows
+            }
         self._stops_cache = None
 
     def set_services(
@@ -325,8 +337,24 @@ class TransitRepository:
             mapping = row.first()
             return dict(mapping._mapping) if mapping else None
 
+    async def nearby_stop_ids(self, stop_id: str, radius_m: float = 650.0) -> list[str]:
+        """Return stop_id plus co-located sibling stop IDs within radius_m."""
+        origin = await self.get_stop(stop_id)
+        if origin is None:
+            return [stop_id]
+        stops_list = await self.stops_list()
+        matches = [
+            s["stop_id"]
+            for s in stops_list
+            if haversine_m(origin["lat"], origin["lon"], s["lat"], s["lon"]) <= radius_m
+        ]
+        return matches if stop_id in matches else [stop_id, *matches]
+
     async def journey_trips(
-        self, from_stop: str, to_stop: str, limit: int = 1000
+        self,
+        from_stop: str | list[str],
+        to_stop: str | list[str],
+        limit: int = 1000,
     ) -> list[dict[str, Any]]:
         """Trips serving both stops in order, with times at each end.
 
@@ -335,6 +363,10 @@ class TransitRepository:
         """
         a = stop_times.alias("a")
         b = stop_times.alias("b")
+        from_ids = [from_stop] if isinstance(from_stop, str) else list(from_stop)
+        to_ids = [to_stop] if isinstance(to_stop, str) else list(to_stop)
+        from_cond = a.c.stop_id == from_ids[0] if len(from_ids) == 1 else a.c.stop_id.in_(from_ids)
+        to_cond = b.c.stop_id == to_ids[0] if len(to_ids) == 1 else b.c.stop_id.in_(to_ids)
         async with self.engine.connect() as connection:
             query = (
                 select(
@@ -360,12 +392,21 @@ class TransitRepository:
                     .join(trips, trips.c.trip_id == a.c.trip_id)
                     .join(routes, routes.c.route_id == trips.c.route_id)
                 )
-                .where(a.c.stop_id == from_stop, b.c.stop_id == to_stop)
+                .where(from_cond, to_cond)
                 .order_by(a.c.departure_seconds)
                 .limit(limit)
             )
             rows = await connection.execute(query)
-            return [dict(r._mapping) for r in rows]
+            seen_trips: set[str] = set()
+            deduped: list[dict[str, Any]] = []
+            for r in rows:
+                item = dict(r._mapping)
+                tid = item["trip_id"]
+                if tid in seen_trips:
+                    continue
+                seen_trips.add(tid)
+                deduped.append(item)
+            return deduped
 
     async def route_stops(self, route_id: str, limit: int = 100) -> list[dict[str, Any]]:
         """Ordered stops of the route's most complete trip (its longest run)."""
@@ -425,6 +466,14 @@ class TransitRepository:
             await self.warm_caches()
         assert self._trip_info_cache is not None
         return self._trip_info_cache.get(trip_id)
+
+    async def route_info(self, route_id: str | None) -> dict[str, Any] | None:
+        if not route_id:
+            return None
+        if self._route_info_cache is None:
+            await self.warm_caches()
+        assert self._route_info_cache is not None
+        return self._route_info_cache.get(route_id)
 
     async def trip_shape(self, shape_id: str | None) -> list[list[float]] | None:
         if not shape_id:
@@ -555,8 +604,10 @@ class TransitRepository:
                     """
                     SELECT s.trip_id, s.stop_sequence, s.arrival_raw, s.arrival_seconds,
                            s.departure_seconds, t.route_id, t.headsign, t.short_name,
-                           t.service_id, t.shape_id
-                    FROM stop_times s JOIN trips t ON t.trip_id = s.trip_id
+                           t.service_id, t.shape_id, r.route_desc, r.long_name AS route_long
+                    FROM stop_times s
+                    JOIN trips t ON t.trip_id = s.trip_id
+                    LEFT JOIN routes r ON r.route_id = t.route_id
                     WHERE s.stop_id = :stop_id
                     ORDER BY s.arrival_seconds
                     """

@@ -3,14 +3,15 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Screen } from '../../src/components/ui/Screen';
 import { EmptyState } from '../../src/components/ui/EmptyState';
 import { Button } from '../../src/components/ui/Button';
+import { ServiceTypeBadge } from '../../src/components/transit/FareCard';
 import { useFavoritesStore } from '../../src/store/favorites';
 import { useSettingsStore } from '../../src/store/settings';
+import type { TransitRoute } from '../../src/models/transit';
 import { getTransitSource, tintForRoute } from '../../src/services/transit/source';
 import { inferStopCategory } from '../../src/lib/geo';
 import { useTheme } from '../../src/theme/ThemeProvider';
@@ -19,8 +20,8 @@ import { useHaptics } from '../../src/hooks/use-haptics';
 type SavedFilter = 'all' | 'stop' | 'route';
 
 /**
- * Saved — flagship bookmarks & commute hub showing saved stops/bus stands,
- * saved routes enriched with live active bus counts, and 1-tap journey launch.
+ * Saved — compact, modern bookmarks & commute hub with live route counts
+ * and zero wasted vertical space.
  */
 export default function SavedScreen() {
   const theme = useTheme();
@@ -39,20 +40,26 @@ export default function SavedScreen() {
 
   const [filter, setFilter] = useState<SavedFilter>('all');
   const [liveCountByRoute, setLiveCountByRoute] = useState<Map<string, number>>(new Map());
+  const [routeMap, setRouteMap] = useState<Map<string, TransitRoute>>(new Map());
   const [syncing, setSyncing] = useState(false);
 
   const syncLiveCounts = useCallback(() => {
     setSyncing(true);
-    void source
-      .listVehicles()
-      .then((list) => {
-        const counts = new Map<string, number>();
-        for (const v of list) {
-          counts.set(v.routeId, (counts.get(v.routeId) ?? 0) + 1);
+    void Promise.allSettled([source.listVehicles(), source.listRoutes()])
+      .then(([vehRes, routeRes]) => {
+        if (vehRes.status === 'fulfilled') {
+          const counts = new Map<string, number>();
+          for (const v of vehRes.value) {
+            counts.set(v.routeId, (counts.get(v.routeId) ?? 0) + 1);
+          }
+          setLiveCountByRoute(counts);
         }
-        setLiveCountByRoute(counts);
+        if (routeRes.status === 'fulfilled') {
+          const map = new Map<string, TransitRoute>();
+          for (const r of routeRes.value) map.set(r.id, r);
+          setRouteMap(map);
+        }
       })
-      .catch(() => undefined)
       .finally(() => setSyncing(false));
   }, [source]);
 
@@ -69,14 +76,34 @@ export default function SavedScreen() {
   }, [saved, filter]);
 
   return (
-    <Screen scroll contentContainerStyle={{ paddingBottom: insets.bottom + 115 }}>
+    <Screen scroll contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}>
+      {/* Header */}
       <View style={styles.header}>
         <View style={{ flex: 1 }}>
           <Text style={[theme.typography.title, { color: theme.colors.text }]}>Saved</Text>
           <Text style={[theme.typography.label, { color: theme.colors.textMuted }]}>
-            Your favourite bus stands, stops & routes
+            Quick access to your stops & routes
           </Text>
         </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Refresh live counts"
+          onPress={() => {
+            haptics.tap();
+            syncLiveCounts();
+          }}
+          style={({ pressed }) => [
+            styles.iconCircle,
+            { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            pressed && { opacity: 0.7 },
+          ]}
+        >
+          <Ionicons
+            name={syncing ? 'sync' : 'refresh'}
+            size={17}
+            color={theme.colors.mint}
+          />
+        </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Add stop or route"
@@ -86,85 +113,70 @@ export default function SavedScreen() {
           }}
           style={({ pressed }) => [
             styles.addBtn,
-            { backgroundColor: theme.colors.mintSoft, borderColor: theme.colors.mint },
-            pressed && { opacity: 0.75 },
+            { backgroundColor: theme.colors.mint },
+            pressed && { opacity: 0.85 },
           ]}
         >
-          <Ionicons name="add" size={18} color={theme.colors.mint} />
-          <Text style={[theme.typography.label, { color: theme.colors.mint }]}>Add</Text>
+          <Ionicons name="add" size={17} color={theme.colors.onMint} />
+          <Text style={[theme.typography.label, { color: theme.colors.onMint, fontWeight: '700' }]}>
+            Add
+          </Text>
         </Pressable>
       </View>
 
-      {/* Hero overview card */}
-      <Animated.View entering={FadeInDown.duration(300)} style={styles.heroWrap}>
-        <LinearGradient
-          colors={theme.dark ? ['#143528', '#0C241B'] : ['#2AA876', '#1F7A57']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.hero}
-        >
-          <View style={styles.heroStats}>
-            <View style={styles.heroStat}>
-              <Text style={styles.heroNum}>{stopCount}</Text>
-              <Text style={styles.heroLbl}>Stops & Hubs</Text>
-            </View>
-            <View style={styles.heroDivider} />
-            <View style={styles.heroStat}>
-              <Text style={styles.heroNum}>{routeCount}</Text>
-              <Text style={styles.heroLbl}>Routes</Text>
-            </View>
-            <View style={styles.heroDivider} />
-            <View style={styles.heroStat}>
-              <Text style={styles.heroNum}>{recents.length}</Text>
-              <Text style={styles.heroLbl}>Recent</Text>
-            </View>
-          </View>
-          <Pressable
-            onPress={() => {
-              haptics.tap();
-              syncLiveCounts();
-            }}
-            style={styles.syncPill}
-          >
-            <Ionicons name="pulse-outline" size={14} color="#A8F0D3" />
-            <Text style={styles.syncText}>
-              {syncing ? 'Refreshing live counts…' : 'Live route counts synced · tap to refresh'}
-            </Text>
-          </Pressable>
-        </LinearGradient>
+      {/* Compact Stats Strip */}
+      <Animated.View
+        entering={FadeInDown.duration(240)}
+        style={[
+          styles.statsStrip,
+          { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+        ]}
+      >
+        <View style={styles.statCell}>
+          <Text style={[theme.typography.heading, { color: theme.colors.mint }]}>{stopCount}</Text>
+          <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>Stops</Text>
+        </View>
+        <View style={[styles.statDivider, { backgroundColor: theme.colors.border }]} />
+        <View style={styles.statCell}>
+          <Text style={[theme.typography.heading, { color: theme.colors.sky }]}>{routeCount}</Text>
+          <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>Routes</Text>
+        </View>
+        <View style={[styles.statDivider, { backgroundColor: theme.colors.border }]} />
+        <View style={styles.statCell}>
+          <Text style={[theme.typography.heading, { color: theme.colors.text }]}>{recents.length}</Text>
+          <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>Recent</Text>
+        </View>
       </Animated.View>
 
-      {/* Home & Work commute pins */}
+      {/* Daily Commute Shortcuts */}
       {(homeStop || workStop) && (
         <View style={styles.section}>
           <Text style={[theme.typography.micro, styles.sectionTitle, { color: theme.colors.textMuted }]}>
-            COMMUTE PINS
+            DAILY COMMUTE
           </Text>
-          <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+          <View style={styles.commuteRowPair}>
             {homeStop ? (
               <Pressable
                 onPress={() => {
                   haptics.tap();
                   router.push({ pathname: '/journey', params: { toStopId: homeStop.id, toName: homeStop.name } });
                 }}
-                style={({ pressed }) => [styles.commuteRow, pressed && { opacity: 0.75 }]}
+                style={({ pressed }) => [
+                  styles.commuteTile,
+                  { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+                  pressed && { opacity: 0.8 },
+                ]}
               >
-                <View style={[styles.iconBox, { backgroundColor: theme.colors.mintSoft }]}>
-                  <Ionicons name="home" size={17} color={theme.colors.mint} />
+                <View style={[styles.commuteIcon, { backgroundColor: theme.colors.mintSoft }]}>
+                  <Ionicons name="home" size={16} color={theme.colors.mint} />
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>HOME BUS STAND</Text>
-                  <Text style={[theme.typography.subheading, { color: theme.colors.text }]} numberOfLines={1}>
+                  <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>HOME</Text>
+                  <Text style={[theme.typography.label, { color: theme.colors.text, fontWeight: '700' }]} numberOfLines={1}>
                     {homeStop.name}
                   </Text>
                 </View>
-                <View style={[styles.goChip, { backgroundColor: theme.colors.mintSoft }]}>
-                  <Text style={[theme.typography.micro, { color: theme.colors.mint }]}>Plan →</Text>
-                </View>
               </Pressable>
-            ) : null}
-            {homeStop && workStop ? (
-              <View style={[styles.rowDivider, { backgroundColor: theme.colors.border }]} />
             ) : null}
             {workStop ? (
               <Pressable
@@ -172,19 +184,20 @@ export default function SavedScreen() {
                   haptics.tap();
                   router.push({ pathname: '/journey', params: { toStopId: workStop.id, toName: workStop.name } });
                 }}
-                style={({ pressed }) => [styles.commuteRow, pressed && { opacity: 0.75 }]}
+                style={({ pressed }) => [
+                  styles.commuteTile,
+                  { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+                  pressed && { opacity: 0.8 },
+                ]}
               >
-                <View style={[styles.iconBox, { backgroundColor: 'rgba(240, 179, 85, 0.16)' }]}>
-                  <Ionicons name="briefcase" size={17} color={theme.colors.amber} />
+                <View style={[styles.commuteIcon, { backgroundColor: 'rgba(240, 179, 85, 0.16)' }]}>
+                  <Ionicons name="briefcase" size={16} color={theme.colors.amber} />
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>WORK / COLLEGE STOP</Text>
-                  <Text style={[theme.typography.subheading, { color: theme.colors.text }]} numberOfLines={1}>
+                  <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]}>WORK</Text>
+                  <Text style={[theme.typography.label, { color: theme.colors.text, fontWeight: '700' }]} numberOfLines={1}>
                     {workStop.name}
                   </Text>
-                </View>
-                <View style={[styles.goChip, { backgroundColor: 'rgba(240, 179, 85, 0.16)' }]}>
-                  <Text style={[theme.typography.micro, { color: theme.colors.amber }]}>Plan →</Text>
                 </View>
               </Pressable>
             ) : null}
@@ -192,75 +205,79 @@ export default function SavedScreen() {
         </View>
       )}
 
-      {/* Filter pills + clear */}
+      {/* Filter Bar */}
       {saved.length > 0 && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ flexGrow: 0, flexShrink: 0, marginBottom: 14 }}
-          contentContainerStyle={styles.filterRow}
-        >
-          {(
-            [
-              { id: 'all', label: `All (${saved.length})` },
-              { id: 'stop', label: `Stops (${stopCount})` },
-              { id: 'route', label: `Routes (${routeCount})` },
-            ] as const
-          ).map((tab) => {
-            const active = filter === tab.id;
-            return (
-              <Pressable
-                key={tab.id}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => {
-                  haptics.select();
-                  setFilter(tab.id);
-                }}
-                style={[
-                  styles.filterChip,
-                  {
-                    backgroundColor: active ? theme.colors.mint : theme.colors.surface,
-                    borderColor: active ? theme.colors.mint : theme.colors.border,
-                  },
-                ]}
-              >
-                <Text
+        <View style={styles.filterHeader}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ flex: 1 }}
+            contentContainerStyle={styles.filterRow}
+          >
+            {(
+              [
+                { id: 'all', label: `All (${saved.length})` },
+                { id: 'stop', label: `Stops (${stopCount})` },
+                { id: 'route', label: `Routes (${routeCount})` },
+              ] as const
+            ).map((tab) => {
+              const active = filter === tab.id;
+              return (
+                <Pressable
+                  key={tab.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => {
+                    haptics.select();
+                    setFilter(tab.id);
+                  }}
                   style={[
-                    theme.typography.label,
+                    styles.filterChip,
                     {
-                      color: active ? theme.colors.onMint : theme.colors.textSecondary,
-                      fontWeight: active ? '700' : '600',
+                      backgroundColor: active ? theme.colors.mint : theme.colors.surface,
+                      borderColor: active ? theme.colors.mint : theme.colors.border,
                     },
                   ]}
                 >
-                  {tab.label}
-                </Text>
-              </Pressable>
-            );
-          })}
+                  <Text
+                    style={[
+                      theme.typography.label,
+                      {
+                        color: active ? theme.colors.onMint : theme.colors.textSecondary,
+                        fontWeight: active ? '700' : '600',
+                      },
+                    ]}
+                  >
+                    {tab.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
           <Pressable
             onPress={() => {
               haptics.tap();
               clearSaved();
             }}
             hitSlop={8}
-            style={{ paddingHorizontal: 8 }}
+            style={styles.clearBtn}
           >
-            <Text style={[theme.typography.label, { color: theme.colors.coral }]}>Clear all</Text>
+            <Text style={[theme.typography.label, { color: theme.colors.coral, fontWeight: '600' }]}>
+              Clear
+            </Text>
           </Pressable>
-        </ScrollView>
+        </View>
       )}
 
-      {/* Bookmarks list */}
+      {/* Compact Bookmarks List */}
       {saved.length === 0 ? (
         <View style={styles.emptyWrap}>
           <EmptyState
             compact
-            title="No bookmarks yet"
-            message="Bookmark bus stands, stops, and routes from Search or Route details to see live bus counts and quick departures here."
+            title="No saved stops or routes yet"
+            message="Tap the bookmark icon on any stop or route to pin it here."
           />
-          <Button label="Search Bus Stands & Routes" onPress={() => router.push('/search')} />
+          <Button label="Browse Bus Stands & Routes" onPress={() => router.push('/search')} />
         </View>
       ) : filtered.length === 0 ? (
         <EmptyState
@@ -269,16 +286,21 @@ export default function SavedScreen() {
           message="Switch filter above or add new items from Search."
         />
       ) : (
-        <View style={styles.list}>
+        <View style={[styles.listCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
           {filtered.map((item, i) => {
             const isRoute = item.kind === 'route';
+            const routeMeta = isRoute ? routeMap.get(item.id) : undefined;
             const liveBuses = isRoute ? (liveCountByRoute.get(item.id) ?? 0) : 0;
             const cat = !isRoute ? inferStopCategory(item.label) : 'stop';
             const isHub = cat === 'bus_stand';
-            const tint = isRoute ? tintForRoute(item.id) : isHub ? theme.colors.amber : theme.colors.mint;
+            const tint = isRoute
+              ? (routeMeta?.color ?? tintForRoute(item.id))
+              : isHub
+                ? theme.colors.amber
+                : theme.colors.mint;
 
             return (
-              <Animated.View key={`${item.kind}-${item.id}`} entering={FadeInUp.delay(i * 45).duration(260)}>
+              <Animated.View key={`${item.kind}-${item.id}`} entering={FadeInUp.delay(i * 30).duration(220)}>
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => {
@@ -286,94 +308,123 @@ export default function SavedScreen() {
                     router.push(isRoute ? `/route/${item.id}` : `/stop/${item.id}`);
                   }}
                   style={({ pressed }) => [
-                    styles.item,
-                    { backgroundColor: theme.colors.surface, borderColor: theme.colors.border, ...theme.shadow.card },
-                    pressed && { opacity: 0.85 },
+                    styles.itemRow,
+                    i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border },
+                    pressed && { opacity: 0.78 },
                   ]}
                 >
-                  <View style={[styles.itemIcon, { backgroundColor: `${tint}22` }]}>
+                  <View style={[styles.itemIcon, { backgroundColor: `${tint}20` }]}>
                     <Ionicons
-                      name={isRoute ? 'bus' : cat === 'railway' ? 'train-outline' : isHub ? 'business' : 'location-outline'}
-                      size={19}
+                      name={
+                        isRoute
+                          ? 'bus'
+                          : cat === 'railway'
+                            ? 'train-outline'
+                            : cat === 'airport'
+                              ? 'airplane-outline'
+                              : isHub
+                                ? 'business'
+                                : 'location-outline'
+                      }
+                      size={18}
                       color={tint}
                     />
                   </View>
 
-                  <View style={styles.itemText}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={[theme.typography.subheading, { color: theme.colors.text, flexShrink: 1 }]} numberOfLines={1}>
-                        {item.label}
-                      </Text>
+                  <View style={styles.itemContent}>
+                    <Text
+                      style={[theme.typography.subheading, { color: theme.colors.text }]}
+                      numberOfLines={1}
+                    >
+                      {isRoute ? (routeMeta?.longName || item.detail || item.label) : item.label}
+                    </Text>
+
+                    <View style={styles.metaRow}>
                       {isRoute ? (
-                        <View
-                          style={[
-                            styles.statusTag,
-                            { backgroundColor: liveBuses > 0 ? theme.colors.mintSoft : theme.colors.surfacePressed },
-                          ]}
-                        >
-                          <Text
+                        <>
+                          <ServiceTypeBadge serviceType={routeMeta?.serviceType} compact />
+                          <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]} numberOfLines={1}>
+                            {item.label}
+                          </Text>
+                          {liveBuses > 0 ? (
+                            <View style={[styles.livePill, { backgroundColor: theme.colors.mintSoft }]}>
+                              <View style={styles.liveDot} />
+                              <Text style={[theme.typography.micro, { color: theme.colors.mint, fontWeight: '700' }]}>
+                                {liveBuses} live
+                              </Text>
+                            </View>
+                          ) : null}
+                        </>
+                      ) : (
+                        <>
+                          <View
                             style={[
-                              theme.typography.micro,
-                              { color: liveBuses > 0 ? theme.colors.mint : theme.colors.textMuted },
+                              styles.kindBadge,
+                              { backgroundColor: isHub ? 'rgba(240, 179, 85, 0.16)' : theme.colors.mintSoft },
                             ]}
                           >
-                            {liveBuses > 0 ? `${liveBuses} live` : 'Scheduled'}
-                          </Text>
-                        </View>
-                      ) : isHub ? (
-                        <View style={[styles.statusTag, { backgroundColor: 'rgba(240, 179, 85, 0.18)' }]}>
-                          <Text style={[theme.typography.micro, { color: theme.colors.amber }]}>Bus Stand</Text>
-                        </View>
-                      ) : null}
+                            <Text
+                              style={[
+                                theme.typography.micro,
+                                { color: isHub ? theme.colors.amber : theme.colors.mint, fontWeight: '700' },
+                              ]}
+                            >
+                              {cat === 'railway'
+                                ? 'Railway'
+                                : cat === 'airport'
+                                  ? 'Airport'
+                                  : isHub
+                                    ? 'Bus Stand'
+                                    : 'Bus Stop'}
+                            </Text>
+                          </View>
+                          {item.detail ? (
+                            <Text style={[theme.typography.micro, { color: theme.colors.textMuted }]} numberOfLines={1}>
+                              {item.detail}
+                            </Text>
+                          ) : null}
+                        </>
+                      )}
                     </View>
-
-                    {item.detail ? (
-                      <Text style={[theme.typography.label, { color: theme.colors.textMuted }]} numberOfLines={1}>
-                        {item.detail}
-                      </Text>
-                    ) : null}
-
-                    {!isRoute && (
-                      <View style={styles.quickActions}>
-                        <Pressable
-                          onPress={(e) => {
-                            e.stopPropagation();
-                            haptics.tap();
-                            router.push(`/stop/${item.id}`);
-                          }}
-                          style={[styles.miniBtn, { backgroundColor: theme.colors.surfaceElevated }]}
-                        >
-                          <Ionicons name="time-outline" size={12} color={theme.colors.text} />
-                          <Text style={[theme.typography.micro, { color: theme.colors.text }]}>Arrivals</Text>
-                        </Pressable>
-                        <Pressable
-                          onPress={(e) => {
-                            e.stopPropagation();
-                            haptics.tap();
-                            router.push({ pathname: '/journey', params: { toStopId: item.id, toName: item.label } });
-                          }}
-                          style={[styles.miniBtn, { backgroundColor: theme.colors.mintSoft }]}
-                        >
-                          <Ionicons name="navigate-outline" size={12} color={theme.colors.mint} />
-                          <Text style={[theme.typography.micro, { color: theme.colors.mint }]}>Go Here</Text>
-                        </Pressable>
-                      </View>
-                    )}
                   </View>
 
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Remove ${item.label} from saved`}
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      haptics.tap();
-                      removeSaved(item.id);
-                    }}
-                    hitSlop={10}
-                    style={styles.removeBtn}
-                  >
-                    <Ionicons name="bookmark" size={18} color={theme.colors.mint} />
-                  </Pressable>
+                  {/* Compact right action + unsave */}
+                  <View style={styles.rightActions}>
+                    {!isRoute ? (
+                      <Pressable
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          haptics.tap();
+                          router.push({ pathname: '/journey', params: { toStopId: item.id, toName: item.label } });
+                        }}
+                        hitSlop={6}
+                        style={({ pressed }) => [
+                          styles.planPill,
+                          { backgroundColor: theme.colors.mintSoft },
+                          pressed && { opacity: 0.7 },
+                        ]}
+                      >
+                        <Ionicons name="navigate" size={12} color={theme.colors.mint} />
+                        <Text style={[theme.typography.micro, { color: theme.colors.mint, fontWeight: '700' }]}>
+                          Plan
+                        </Text>
+                      </Pressable>
+                    ) : null}
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${item.label} from saved`}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        haptics.tap();
+                        removeSaved(item.id);
+                      }}
+                      hitSlop={10}
+                      style={({ pressed }) => [styles.bookmarkBtn, pressed && { opacity: 0.6 }]}
+                    >
+                      <Ionicons name="bookmark" size={18} color={theme.colors.mint} />
+                    </Pressable>
+                  </View>
                 </Pressable>
               </Animated.View>
             );
@@ -381,47 +432,49 @@ export default function SavedScreen() {
         </View>
       )}
 
-      {/* Recent journeys */}
+      {/* Recent routes */}
       {recents.length > 0 && (
         <View style={styles.section}>
           <View style={styles.sectionHead}>
             <Text style={[theme.typography.micro, styles.sectionTitle, { color: theme.colors.textMuted }]}>
-              RECENTLY VIEWED ROUTES
+              RECENTLY VIEWED
             </Text>
             <Pressable onPress={() => clearRecents()} hitSlop={8}>
               <Text style={[theme.typography.label, { color: theme.colors.mint }]}>Clear</Text>
             </Pressable>
           </View>
-          <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
-            {recents.slice(0, 4).map((j, idx) => (
-              <Pressable
-                key={j.id}
-                onPress={() => {
-                  haptics.tap();
-                  router.push(`/route/${j.routeId}`);
-                }}
-                style={({ pressed }) => [
-                  styles.commuteRow,
-                  idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border },
-                  pressed && { opacity: 0.75 },
-                ]}
-              >
-                <View style={[styles.iconBox, { backgroundColor: theme.colors.mintSoft }]}>
-                  <Ionicons name="time-outline" size={16} color={theme.colors.mint} />
-                </View>
-                <Text style={[theme.typography.subheading, { color: theme.colors.text, flex: 1 }]} numberOfLines={1}>
-                  Route {j.routeId}
-                </Text>
-                <Ionicons name="chevron-forward" size={15} color={theme.colors.textMuted} />
-              </Pressable>
-            ))}
+          <View style={[styles.listCard, { backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+            {recents.slice(0, 4).map((j, idx) => {
+              const r = routeMap.get(j.routeId);
+              return (
+                <Pressable
+                  key={j.id}
+                  onPress={() => {
+                    haptics.tap();
+                    router.push(`/route/${j.routeId}`);
+                  }}
+                  style={({ pressed }) => [
+                    styles.itemRow,
+                    idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border },
+                    pressed && { opacity: 0.75 },
+                  ]}
+                >
+                  <View style={[styles.itemIcon, { backgroundColor: theme.colors.mintSoft }]}>
+                    <Ionicons name="time-outline" size={17} color={theme.colors.mint} />
+                  </View>
+                  <View style={styles.itemContent}>
+                    <Text style={[theme.typography.subheading, { color: theme.colors.text }]} numberOfLines={1}>
+                      {r?.longName || `Route ${j.routeId}`}
+                    </Text>
+                    <ServiceTypeBadge serviceType={r?.serviceType} compact />
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color={theme.colors.textMuted} />
+                </Pressable>
+              );
+            })}
           </View>
         </View>
       )}
-
-      <Text style={[theme.typography.micro, styles.footerNote, { color: theme.colors.textMuted }]}>
-        Saved stops & routes are stored locally on your device.
-      </Text>
     </Screen>
   );
 }
@@ -430,90 +483,109 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 20,
-    marginBottom: 16,
+    gap: 8,
+    paddingHorizontal: 18,
+    marginBottom: 12,
+  },
+  iconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   addBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
+    gap: 3,
+    borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
-  heroWrap: { marginHorizontal: 20, marginBottom: 18 },
-  hero: { borderRadius: 24, padding: 18, gap: 14 },
-  heroStats: { flexDirection: 'row', alignItems: 'center' },
-  heroStat: { flex: 1, alignItems: 'center', gap: 2 },
-  heroNum: { fontSize: 22, fontWeight: '800', color: '#FFFFFF' },
-  heroLbl: { fontSize: 11, fontWeight: '600', color: 'rgba(255,255,255,0.78)' },
-  heroDivider: { width: 1, height: 28, backgroundColor: 'rgba(255,255,255,0.2)' },
-  syncPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    borderRadius: 12,
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-  },
-  syncText: { fontSize: 11, fontWeight: '600', color: '#E8FFF4' },
-  section: { paddingHorizontal: 20, marginTop: 18, gap: 8 },
-  sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  sectionTitle: { letterSpacing: 1.2 },
-  card: {
-    borderRadius: 20,
+  statsStrip: {
+    marginHorizontal: 18,
+    marginBottom: 14,
+    borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
-  },
-  commuteRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 10,
   },
-  rowDivider: { height: StyleSheet.hairlineWidth, marginHorizontal: 14 },
-  iconBox: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  goChip: { borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5 },
+  statCell: { flex: 1, alignItems: 'center', gap: 1 },
+  statDivider: { width: StyleSheet.hairlineWidth, height: 24 },
+  section: { paddingHorizontal: 18, marginTop: 14, gap: 8 },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  sectionTitle: { letterSpacing: 1.1 },
+  commuteRowPair: { flexDirection: 'row', gap: 8 },
+  commuteTile: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  commuteIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  filterHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingRight: 14,
+    marginTop: 6,
+    marginBottom: 10,
+  },
   filterRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 20,
-    marginBottom: 14,
+    paddingLeft: 18,
+    paddingRight: 8,
   },
   filterChip: {
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 6,
   },
-  emptyWrap: { paddingHorizontal: 20, gap: 10 },
-  list: { paddingHorizontal: 20, gap: 10 },
-  item: {
+  clearBtn: { paddingHorizontal: 8, paddingVertical: 5 },
+  emptyWrap: { paddingHorizontal: 18, gap: 10 },
+  listCard: {
+    marginHorizontal: 18,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  itemRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: 14,
+    gap: 11,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
   },
-  itemIcon: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  itemText: { flex: 1, gap: 4, minWidth: 0 },
-  statusTag: { borderRadius: 8, paddingHorizontal: 7, paddingVertical: 2 },
-  quickActions: { flexDirection: 'row', gap: 8, marginTop: 4 },
-  miniBtn: {
+  itemIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  itemContent: { flex: 1, minWidth: 0, gap: 3 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
+  kindBadge: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
+  livePill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    borderRadius: 10,
+    borderRadius: 7,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  liveDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#3FC98F' },
+  rightActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  planPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 9,
     paddingHorizontal: 9,
     paddingVertical: 5,
   },
-  removeBtn: { padding: 6 },
-  footerNote: { textAlign: 'center', marginTop: 22 },
+  bookmarkBtn: { padding: 4 },
 });

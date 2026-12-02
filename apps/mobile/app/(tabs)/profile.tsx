@@ -71,6 +71,15 @@ export default function ProfileScreen() {
     loadFeed();
   }, [loadFeed]);
 
+  // Retry feed status automatically while still connecting (e.g. Render cold start).
+  useEffect(() => {
+    if (feed !== null) return;
+    const timer = setInterval(() => {
+      loadFeed();
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [feed, loadFeed]);
+
   useEffect(() => {
     if (!placePicker) {
       setPlaceResults([]);

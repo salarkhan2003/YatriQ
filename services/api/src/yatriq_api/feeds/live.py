@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from yatriq_api.feeds.fares import calculate_fare, polyline_length_m
+from yatriq_api.feeds.fares import calculate_fare, polyline_length_m, service_badge_label
 from yatriq_api.feeds.realtime import RealtimeSnapshot
 from yatriq_api.store.transit import (
     TransitRepository,
@@ -86,6 +86,14 @@ async def vehicle_payload(
             if trip:
                 record["headsign"] = trip.get("headsign")
                 record["serviceNumber"] = trip.get("short_name")
+        route_info = await repo.route_info(vehicle.route_id)
+        if route_info or record.get("headsign") or record.get("serviceNumber"):
+            record["serviceType"] = service_badge_label(
+                route_info.get("route_desc") if route_info else None,
+                route_info.get("long_name") if route_info else None,
+                record.get("headsign"),
+                record.get("serviceNumber"),
+            )
         payload.append(record)
     return payload
 
@@ -161,6 +169,14 @@ async def vehicle_detail(ctx: LiveContext, vehicle_id: str) -> dict[str, Any] | 
         detail["shape"] = shape
 
     route_obj = detail.get("route")
+    if route_obj:
+        route_obj["serviceType"] = service_badge_label(
+            route_obj.get("route_desc"),
+            route_obj.get("long_name"),
+            trip.get("headsign"),
+            trip.get("short_name"),
+        )
+        detail["vehicle"]["serviceType"] = route_obj["serviceType"]
     route_dist_m = polyline_length_m(shape) if shape else 0.0
     if route_dist_m <= 0 and vehicle.route_id:
         route_dist_m = await repo.route_length_m(vehicle.route_id)
@@ -169,6 +185,8 @@ async def vehicle_detail(ctx: LiveContext, vehicle_id: str) -> dict[str, Any] | 
             distance_m=route_dist_m,
             route_desc=route_obj.get("route_desc") if route_obj else None,
             route_long_name=route_obj.get("long_name") if route_obj else None,
+            headsign=trip.get("headsign"),
+            short_name=trip.get("short_name"),
         )
 
     now_epoch = time.time()
@@ -337,6 +355,12 @@ async def stop_arrivals(ctx: LiveContext, stop_id: str, limit: int = 10) -> dict
             "routeId": row["route_id"],
             "headsign": row["headsign"] or row["short_name"],
             "serviceNumber": row["short_name"],
+            "serviceType": service_badge_label(
+                row.get("route_desc"),
+                row.get("route_long"),
+                row.get("headsign"),
+                row.get("short_name"),
+            ),
             "stopSequence": row["stop_sequence"],
             "scheduledTime": round(scheduled_epoch),
             "predictedTime": None,
@@ -411,7 +435,9 @@ async def journey_search(
     tomorrow = today + timedelta(days=1)
     from_stop = await repo.get_stop(from_id)
     to_stop = await repo.get_stop(to_id)
-    rows = await repo.journey_trips(from_id, to_id, limit=1000)
+    from_ids = await repo.nearby_stop_ids(from_id, radius_m=650.0)
+    to_ids = await repo.nearby_stop_ids(to_id, radius_m=650.0)
+    rows = await repo.journey_trips(from_ids, to_ids, limit=1000)
 
     if ctx.snapshot:
         update_by_trip = ctx.snapshot.trip_updates
@@ -426,20 +452,26 @@ async def journey_search(
     departed_recent: list[dict[str, Any]] = []
     seen_live_trips: set[str] = set()
 
-    # Precompute segment distance between from_stop and to_stop per shape_id
+    # Precompute segment distance between from_stop and to_stop.
+    # Avoid sequential DB shape fetches across dozens of routes; only use shapes
+    # already warm in memory and otherwise use road-factored haversine distance.
     fallback_dist_m = 0.0
     if from_stop and to_stop:
-        fallback_dist_m = _haversine_m(
-            from_stop["lat"], from_stop["lon"], to_stop["lat"], to_stop["lon"]
-        ) * 1.25
+        fallback_dist_m = max(
+            500.0,
+            _haversine_m(
+                from_stop["lat"], from_stop["lon"], to_stop["lat"], to_stop["lon"]
+            )
+            * 1.25,
+        )
     segment_dist_cache: dict[str | None, float] = {}
 
-    async def segment_distance_m(shape_id: str | None) -> float:
+    def segment_distance_m(shape_id: str | None) -> float:
         if shape_id in segment_dist_cache:
             return segment_dist_cache[shape_id]
         dist_m = fallback_dist_m
-        if shape_id and from_stop and to_stop:
-            shape = await repo.trip_shape(shape_id)
+        if shape_id and from_stop and to_stop and shape_id in repo._shape_cache:
+            shape = repo._shape_cache[shape_id]
             if shape and len(shape) >= 2:
                 total_len = polyline_length_m(shape)
                 f_from, _ = project_onto_polyline(shape, from_stop["lat"], from_stop["lon"])
@@ -510,13 +542,15 @@ async def journey_search(
         shape_id = row.get("shape_id")
         fare_key = (row["route_id"], shape_id)
         if fare_key not in fare_cache:
-            seg_m = await segment_distance_m(shape_id)
+            seg_m = segment_distance_m(shape_id)
             fare_cache[fare_key] = calculate_fare(
                 distance_m=seg_m,
                 route_desc=row.get("route_desc"),
                 route_long_name=row.get("route_long"),
                 from_name=from_stop["name"] if from_stop else None,
                 to_name=to_stop["name"] if to_stop else None,
+                headsign=row.get("headsign"),
+                short_name=row.get("short_name"),
             )
         row_fare = fare_cache[fare_key]
 

@@ -1,5 +1,5 @@
 import React, { useId, useMemo } from 'react';
-import { GeoJSONSource, Layer } from '@maplibre/maplibre-react-native';
+import { GeoJSONSource, Layer } from './maplibreBridge';
 
 /** [[lat, lon], ...] road geometry from the network map. */
 export type Shape = [number, number][];

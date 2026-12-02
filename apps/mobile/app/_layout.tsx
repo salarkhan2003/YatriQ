@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { Platform } from 'react-native';
+import React, { Component, useEffect, type ErrorInfo, type ReactNode } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { Stack, useRouter, type Href } from 'expo-router';
@@ -14,6 +14,39 @@ import { initNotifications, syncAutoDigestNotification } from '../src/services/n
 import { useAppFonts } from '../src/hooks/use-fonts';
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
+
+class RootErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(_error: Error, _info: ErrorInfo) {
+    // Error captured so the app renders a recovery screen instead of crashing.
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <View style={errStyles.wrap}>
+          <Text style={errStyles.title}>Something went wrong</Text>
+          <Text style={errStyles.msg}>{this.state.error.message || 'Unexpected app error'}</Text>
+          <Pressable
+            onPress={() => this.setState({ error: null })}
+            style={errStyles.btn}
+          >
+            <Text style={errStyles.btnText}>Reload App</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export default function RootLayout() {
   const themePreference = useSettingsStore((s) => s.theme);
@@ -35,7 +68,9 @@ export default function RootLayout() {
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <ThemeProvider preference={themePreference}>
-          <AppStack />
+          <RootErrorBoundary>
+            <AppStack />
+          </RootErrorBoundary>
         </ThemeProvider>
       </GestureHandlerRootView>
     </SafeAreaProvider>
@@ -80,3 +115,36 @@ function AppStack() {
     </>
   );
 }
+
+const errStyles = StyleSheet.create({
+  wrap: {
+    flex: 1,
+    backgroundColor: '#0A1611',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    gap: 12,
+  },
+  title: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  msg: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 13,
+    textAlign: 'center',
+  },
+  btn: {
+    marginTop: 6,
+    backgroundColor: '#3FC98F',
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  btnText: {
+    color: '#06120D',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+});
